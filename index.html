@@ -1,24 +1,55 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
 
     <head>
         <meta charset="utf-8" />
         <title>MIN RTS</title>
-        <link type="text/css" rel="stylesheet" href="style.css" >
-        <script type="text/javascript" src="domain.js" ></script>
-        <script type="text/javascript" src="serverSideController.js" ></script>
-        <script type="text/javascript" src="clientSideController.js" ></script>
+        <link type="text/css" rel="stylesheet" href="style.css" />
+        <script type="text/javascript" src="utils.js"></script>
+        <script type="text/javascript" src="connection.js"></script>
+        <script type="text/javascript" src="hexBoard.js"></script>
+        <script type="text/javascript" src="clientSideController.js"></script>
     </head>
 
-    <body class="is-body" >
-        <div>
-            <label for="tipsButtonElement"                                                  style="color: white; margin-right: 15px;" >MIN RTS</label>
-            <input id="playToggleButtonElement" type="button" title="Press P to play/pause" style="margin-right: 15px;"                  value="Play / Pause ⏯" />
-            <span  id="statsElement"                                                        style="color: white; margin-right: 15px;" ></span>
-            <input id="tipsButtonElement"       type="button" title="Tips"                  style="float: right; margin-left: 15px;"     value="How To Play" />
-            <span  id="timeElement"                                                         style="float: right; color: white;" >      </span>
+    <body class="is-body is-textured">
+
+        <div class="is-header">
+            <span class="is-header-title">MIN RTS</span>
+            <input id="playToggleButtonElement" type="button"
+                   title="Press P to play/pause"
+                   value="Play ▶" disabled />
+            <span id="statsElement"></span>
+            <span id="recElement"></span>
+            <span id="timeElement"></span>
+            <input id="resignButtonElement" type="button"
+                   title="Give up. A computer player takes your place, so that the others can go on"
+                   value="Resign" disabled />
+            <input id="replayButtonElement" type="button"
+                   title="Watch this game again in another tab"
+                   value="Replay" hidden />
+            <input id="newGameButtonElement" type="button"
+                   title="Start a new game on the same server"
+                   value="New game" disabled />
+            <input id="tipsButtonElement" type="button"
+                   title="Open the instructions page in a new tab"
+                   value="How To Play" />
         </div>
 
+        <!-- Shown when the URL does not tell which server to use, when that server is not available, or when the player has not chosen a name yet -->
+        <form id="serverFormElement" hidden>
+            <label for="nameElement">Your name</label>
+            <input id="nameElement" type="text" placeholder="optional" maxlength="30" autocomplete="off" spellcheck="false" />
+            <label for="serverElement">Server</label>
+            <input id="serverElement" type="text" placeholder="leave it empty to play in this browser" autocomplete="off" spellcheck="false" />
+            <label for="gameIdElement">Game ID</label>
+            <input id="gameIdElement" type="text" placeholder="leave it empty to start a new game" autocomplete="off" spellcheck="false" />
+            <input id="connectButtonElement" type="submit" value="Connect" />
+            <p id="noticeElement" role="status"></p>
+            <p id="licenseElement">Free software, released under the AGPL v3 license. <a href="https://github.com/gianluca-calcagni/min-rts" target="_blank" rel="noopener">Source code</a></p>
+        </form>
+
         <div id="boardElement"></div>
+
     </body>
 
 </html>

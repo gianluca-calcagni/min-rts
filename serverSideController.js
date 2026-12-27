@@ -1,582 +1,857 @@
 "use strict";
 
-
+// Server-side controllers — they manage the games, and they communicate through messages only.
+// Loaded by the server, either in its page (server_cli.html) or in Node.js (server_cli.js), after utils.js, domain.js, bots.js, and gameSettings.js.
 
 // CLASSES //
 
-class Piece { // A piece represents one of the units //
-    // INSTANCE VARIABLES //
-    parentGame; // reference to the parent game
-    parentMap;  // reference to the map of the game
-    currentPlayer; // the player that is currently owning this unit
-    previousPlayer; // the last player that previosly owned this unit
-    currentCell; // the cell currently occupied by this unit
-    previousCell; // the cell previously occupied by this unit
-    id; // ID of this unit. Automatically assigned
-    currentIntent; // the current intent of this unit
-    previousIntent; // this shows either the previous intent of the cell or the inherited intent after a unit conversion
-    intentHistory = []; // the history of intents of this unit
-    convertedByIntent; // the last intent whose outcome was to convert this unit to the current player
-    #selectableCellsMap; // the temporary map from the ID of a cell to some cell. It encloses all the cells that are currently selectable by this unit
-    #visibleCellsMap; // the temporary map from the ID of a cell to some cell. It encloses all the cells that are currently visible by this unit
+class ServerController { // Manages one game. It does not know who is connected: that is up to GameServer //
+    // INSTANCE PROPERTIES //
+    game;                      // the Game instance
+    gameId;                    // UUID for this game
+    unknownHoles;              // true if the players must discover the holes by themselves
+    seed;                      // start of the random numbers of this game
+    speed;                     // milliseconds between two rounds suggested to the players, or null if they start on pause
+    recorder;                  // object with the methods write( line ) and close(), or null if there is nothing (else) to record
+    isRecorded;                // true if this game has a recording, either complete or not
+    remotePlayerIds;           // list of the IDs of the players that connect to the server
+    pendingCommands = {};      // map: playerId → commands for the next round, until all the remote players have sent theirs
+    waitingTime = null;        // time when some player started to wait for the others during this round, or null if nobody is waiting
+    isReminderSent = false;    // true if the late players know that the others are waiting for them
+    bots;                      // map: playerId → Bot
+    roundEvents = [];          // list of GameEvent of the last round, in global coordinates
+    #isHeaderWritten = false;  // true if the recording contains the start of the game
+    #sendMessage;              // function that delivers a message to a remote player, given the message and the ID of the player
 
     // CONSTRUCTOR //
-    constructor( game, player, cell ) {
-        console.assert( game && player && cell, "Null argument found on constructor", game, player, cell );
-        console.assert( !cell.currentUnit, "The cell is occupied by a unit already", game, player, cell );
-        console.assert( !cell.isHole, "The cell occupied by the unit is a hole", game, player, cell );
-        this.parentGame = game;
-        this.parentMap = game.map;
-        this.currentPlayer = player;
-        this.currentCell = cell;
-        this.currentCell.setCurrentUnit( this );
-        this.id = game.getFreshRandomName();
+    constructor( sendMessage, recorder = null ) {
+        console.assert( sendMessage, "Null argument found on constructor", sendMessage );
+        this.#sendMessage = sendMessage;
+        this.recorder = recorder;
+        this.isRecorded = !!recorder;
     }
 
     // METHODS //
-    setTargetIntent( cell ) { // Sets an intent on this unit to target a cell. Any previous intent on this unit for the current round is overwritten //
-        console.assert( cell, "Null argument found on method", this, cell );
-        let intent = new Intent( this, cell );
-        this.parentGame.addIntent( intent );
+
+    startGame( config ) { // Start the game with some options, given by GameSettings.getGameConfig() //
+        // Create gamers from the player definitions. Their IDs depend on their seats only //
+        let gamers = [];
+        Gamer.counter = 0;
+        config.players.forEach( function( playerDef ) {
+            gamers.push( new Gamer( playerDef.name, playerDef.type ) );
+        });
+
+        // Create the map //
+        let mapConfig = config.mapConfig || {};
+        let map = new Map(
+            mapConfig.length || 9,
+            mapConfig.shape || Map.Shape.Hexagon,
+            mapConfig.degreesOfFreedom || Map.DegreesOfFreedom.Six
+        );
+
+        // Create the game (with optional seed for deterministic PRNG) //
+        let resourcePattern = config.resourcePattern || Game.Pattern.Kaleido;
+        let seed = config.seed;
+        this.game = new Game( gamers, map, resourcePattern, seed );
+        if ( config.mirroredViews ) this.game.mirrorPlayers();
+        this.gameId = config.gameId || generateUUID();
+        this.unknownHoles = !!config.unknownHoles;
+        this.seed = seed;
+        this.speed = Number.isInteger( config.speed ) ? config.speed : null;
+        this.game.cheats = { ...config.cheats };
+        this.remotePlayerIds = gamers.filter( function( gamer ) {
+            return Gamer.isRemoteType( gamer.type );
+        } ).map( function( gamer ) {
+            return gamer.id;
+        } );
+
+        // Run round 0 (initialization round — no intents to resolve) //
+        this.game.playNextRound();
+
+        // Create the computer players: they receive the same messages as any other player //
+        this.bots = {};
+        for ( let playerId in this.game.players ) {
+            if ( Bot.Type[ this.game.players[ playerId ].type ] ) this.createBot( playerId );
+        }
+        this.applyBotCommands();
+
+        this.sendCurrentStates();
     }
-    setHoldIntent() { // Sets a hold intent on this unit. Any previous intent on this unit for the current round is overwritten //
-        let intent = new Intent( this, this.currentCell );
-        this.parentGame.addIntent( intent );
+
+    createBot( playerId ) { // Create the computer player that controls some units //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let botSeed = Math.floor( this.game.rng.next() * 0x7FFFFFFF );
+        this.bots[ playerId ] = new Bot( this.game.players[ playerId ].type, botSeed, this.buildGameInit( playerId ) );
     }
-    setRandomIntent() { // Sets a random intent on this unit. Any previous intent on this unit for the current round is overwritten //
-        let selectableCellsMap = this.getSelectableCellsMap();
-        let selectableCellIdsArray = Object.keys( selectableCellsMap );
-        let randomIndex = Math.floor( Math.random()*selectableCellIdsArray.length );
-        let randomSelectableCellId = selectableCellIdsArray[ randomIndex ]
-        let randomSelectableCell = selectableCellsMap[ randomSelectableCellId ];
-        let intent = new Intent( this, randomSelectableCell );
-        this.parentGame.addIntent( intent );
+
+    setPlayerName( playerId, name ) { // Give a name to a player. The recording contains the names at the first round //
+        console.assert( playerId && name, "Null argument found on method", this, playerId, name );
+        this.game.players[ playerId ].name = name;
     }
-    getSelectableCellsMap() { // Gets the map from the ID of a cell to some cell. It encloses all the cells that are currently selectable by this unit //
-        if ( !this.#selectableCellsMap ) {
-            this.#selectableCellsMap = {};
-            let thisUnit = this;
-            this.currentCell.getAdjacentCells().forEach(
-                function( adjacentCell, index ) {
-                    if ( !adjacentCell.isHole ) {
-                        thisUnit.#selectableCellsMap[ adjacentCell.id ] = adjacentCell;
+
+    replacePlayer( playerId, botType ) { // Let a computer player take the place of a remote player, from this round until the end. The others cannot tell the difference //
+        console.assert( this.remotePlayerIds.includes( playerId ) && Bot.Type[ botType ], "Invalid argument found on method", playerId, botType );
+        this.remotePlayerIds = this.remotePlayerIds.filter( function( remotePlayerId ) { return remotePlayerId !== playerId; } );
+        this.withdrawCommands( playerId );
+        this.game.players[ playerId ].type = botType;
+        this.createBot( playerId );
+        this.applyBotCommandsOf( playerId );
+
+        // The others may have been waiting for this player only //
+        if ( this.isOver() ) {
+            this.closeRecording();
+        } else {
+            this.playRoundIfReady();
+        }
+    }
+
+    sendCurrentStates() { // Send the current state to all the remote players //
+        this.remotePlayerIds.forEach( this.sendCurrentState, this );
+    }
+
+    sendCurrentState( playerId ) { // Send everything that a remote player needs to start the game, or to resume it //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        this.#sendMessage( this.buildGameInit( playerId ), playerId );
+        if ( this.isOverForPlayer( playerId ) ) this.sendGameOver( playerId );
+    }
+
+    buildGameInit( playerId ) { // Build a GameInit message for a specific player, in its local coordinates //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let gamer = this.game.players[ playerId ];
+        let map = this.game.map;
+        let holeCells = this.getKnownHoles( playerId ).map( function( cell ) {
+            return globalToLocal( cell.x, cell.y, gamer, map.length, map.shape ).toString();
+        } );
+        return {
+            type: "GameInit",
+            gameId: this.gameId,
+            playerId: playerId,
+            mapConfig: {
+                length: map.length,
+                shape: getLocalShape( map.shape, gamer ),
+                diameter: map.diameter,
+                degreesOfFreedom: map.degreesOfFreedom
+            },
+            holeCells: holeCells,
+            cheats: this.getCheats( playerId ),
+            speed: this.speed,
+            isRecorded: this.isRecorded,
+            initialState: this.buildRoundResult( playerId, false )
+        };
+    }
+
+    getKnownHoles( playerId ) { // Get the holes that a player knows: either all of them, or only those discovered so far //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let areAllKnown = !this.unknownHoles || this.getCheats( playerId )[ Game.Cheat.NoFogOfWar ];
+        return Object.values( this.game.map.cells ).filter( function( cell ) {
+            return cell.isHole && ( areAllKnown || cell.visitingPlayers[ playerId ] );
+        } );
+    }
+
+    getCheats( playerId ) { // Get the cheats that are available to a player. The computer players never cheat //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        return Bot.Type[ this.game.players[ playerId ].type ] ? {} : this.game.cheats;
+    }
+
+    setCheat( cheat, isOn ) { // Turn a cheat on or off during the game //
+        console.assert( cheat, "Null argument found on method", this, cheat );
+        this.game.cheats[ cheat ] = isOn;
+        /* The players receive a new state, so they decide their commands again */
+        this.forgetCommands();
+        this.sendCurrentStates();
+    }
+
+    forgetCommands() { // Forget all the commands that have been sent for this round //
+        this.pendingCommands = {};
+        this.waitingTime = null;
+        this.isReminderSent = false;
+    }
+
+    withdrawCommands( playerId ) { // Forget the commands of a player that has left. The game is paused until that player comes back //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        delete this.pendingCommands[ playerId ];
+        if ( Object.keys( this.pendingCommands ).length === 0 ) this.forgetCommands();
+    }
+
+    handleSubmitCommands( message ) { // Collect the commands of a player for the next round //
+        console.assert( message, "Null argument found on method", this, message );
+        let playerId = message.playerId;
+        if ( !this.remotePlayerIds.includes( playerId ) ) {
+            console.error( "ServerController: unknown player", playerId );
+            return;
+        }
+
+        // Ignore the commands that were already on their way when either the game or the round ended for this player //
+        if ( this.isOverForPlayer( playerId ) ) return;
+        if ( message.roundNumber !== undefined && message.roundNumber !== this.game.roundCounter ) return;
+
+        this.pendingCommands[ playerId ] = Array.isArray( message.commands ) ? message.commands : [];
+        if ( this.waitingTime === null ) this.waitingTime = Date.now();
+        this.playRoundIfReady();
+        if ( this.pendingCommands[ playerId ] ) this.#sendMessage( { type: "Waiting", roundNumber: this.game.roundCounter }, playerId );
+    }
+
+    getActivePlayerIds() { // Get the remote players that are still playing //
+        return this.remotePlayerIds.filter( function( playerId ) { return !this.isOverForPlayer( playerId ); }, this );
+    }
+
+    getLatePlayerIds() { // Get the remote players that are keeping somebody else waiting //
+        if ( this.waitingTime === null ) return [];
+        return this.getActivePlayerIds().filter( function( playerId ) { return !this.pendingCommands[ playerId ]; }, this );
+    }
+
+    remindLatePlayers( maxWait ) { // Tell the late players that somebody is waiting for them, and for how many minutes at most. Null means forever //
+        this.isReminderSent = true;
+        this.getLatePlayerIds().forEach( function( playerId ) {
+            this.#sendMessage( { type: "Reminder", roundNumber: this.game.roundCounter, maxWait: maxWait }, playerId );
+        }, this );
+    }
+
+    playRoundIfReady() { // Play the next round, if there is no other remote player to wait for //
+        let controller = this;
+        let activePlayerIds = this.getActivePlayerIds();
+        let areAllReady = activePlayerIds.every( function( playerId ) { return controller.pendingCommands[ playerId ]; } );
+        if ( !areAllReady ) return;
+
+        // Play the round //
+        for ( let playerId in this.pendingCommands ) {
+            this.applyCommands( playerId, this.game.players[ playerId ], this.pendingCommands[ playerId ] );
+        }
+        this.forgetCommands();
+        this.playNextRound();
+        if ( this.isOver() ) this.closeRecording();
+
+        // Tell the players what has happened //
+        activePlayerIds.forEach( function( playerId ) {
+            controller.#sendMessage( controller.buildRoundResult( playerId, true ), playerId );
+            if ( controller.isOverForPlayer( playerId ) ) controller.sendGameOver( playerId );
+        } );
+    }
+
+    isOver() { // Checks if there is nothing left to play for any remote player //
+        return this.remotePlayerIds.every( this.isOverForPlayer, this );
+    }
+
+    isOverForPlayer( playerId ) { // Checks if the game is over, at least for this player //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        return this.game.status === Game.Status.Over || this.game.players[ playerId ].status !== Gamer.Status.Playing;
+    }
+
+    playNextRound() { // Advance the game by one round, calculate its events, and record it //
+        this.recordHeader();
+        let previousUnits = this.buildUnitRecords();
+        this.game.playNextRound();
+        let roundRecord = this.buildRoundRecord();
+        this.roundEvents = GameEvent.getEventsOfRound( previousUnits, roundRecord.units, roundRecord.intents );
+        if ( this.recorder ) this.recorder.write( JSON.stringify( roundRecord ) );
+        this.applyBotCommands();
+    }
+
+    applyBotCommands() { // Ask each computer player for the commands of the next round //
+        Object.keys( this.bots ).forEach( this.applyBotCommandsOf, this );
+    }
+
+    applyBotCommandsOf( playerId ) { // Ask a computer player for the commands of the next round //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let commands = this.bots[ playerId ].getCommands( this.buildRoundResult( playerId, true ) );
+        this.applyCommands( playerId, this.game.players[ playerId ], commands );
+    }
+
+    applyCommands( playerId, gamer, commands ) { // Convert commands to intents for a player. The wrong commands are ignored //
+        console.assert( playerId && gamer && commands, "Null argument found on method", this, playerId, gamer, commands );
+        let game = this.game;
+        let map = game.map;
+        function areValidCoords( x, y ) { /* anybody can connect to the server and send anything */
+            let max = 4*map.length;
+            return Number.isInteger( x ) && Number.isInteger( y ) && Math.abs( x ) <= max && Math.abs( y ) <= max;
+        }
+        commands.forEach( function( command ) {
+            let unit = command && Object.hasOwn( game.units, command.unitId ) ? game.units[ command.unitId ] : null;
+            if ( !unit || unit.currentPlayer.id !== playerId ) return;
+
+            switch ( command.commandType ) {
+                case "Move":
+                    if ( areValidCoords( command.targetX, command.targetY ) ) {
+                        let globalTarget = localToGlobal( command.targetX, command.targetY, gamer, map.length, map.shape );
+                        unit.setTargetIntent( map.getCell( globalTarget[0], globalTarget[1] ) );
+                    }
+                    break;
+                case "March":
+                    if ( areValidCoords( command.directionX, command.directionY ) ) {
+                        let localCoords = globalToLocal( unit.currentCell.x, unit.currentCell.y, gamer, map.length, map.shape );
+                        let marchTarget = localToGlobal( localCoords[0] + command.directionX, localCoords[1] + command.directionY, gamer, map.length, map.shape );
+                        game.addIntent( new Intent( unit, map.getCell( marchTarget[0], marchTarget[1] ), true ) );
+                    }
+                    break;
+                default:
+                    unit.setHoldIntent();
+                    break;
+            }
+        } );
+    }
+
+    sendGameOver( playerId, hasResigned = false ) { // Tell a player how the game ended //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let gamer = this.game.players[ playerId ];
+        this.#sendMessage( {
+            type: "GameOver",
+            playerId: playerId,
+            result: hasResigned ? "Resignation" : gamer.status === Gamer.Status.Victorious ? "Victory" : "Defeat",
+            finalStats: {
+                roundsPlayed: this.game.roundCounter,
+                playerUnitCount: gamer.getTotalUnits(),
+                totalUnitCount: this.game.getTotalUnits()
+            }
+        }, playerId );
+    }
+
+    // RECORDING //
+
+    recordHeader() { // Write the start of the game into the recording, if any. It happens at the first round only, when all the players have joined //
+        if ( !this.recorder || this.#isHeaderWritten ) return;
+        this.recorder.write( JSON.stringify( this.buildHeaderRecord() ) );
+        this.#isHeaderWritten = true;
+    }
+
+    closeRecording() { // Complete the recording, if any //
+        this.recordHeader();
+        if ( this.recorder ) this.recorder.close();
+        this.recorder = null;
+    }
+
+    buildHeaderRecord() { // Build the NDJSON header line (game config, players, initial units in global coords) //
+        let game = this.game;
+
+        let players = [];
+        for ( let playerId in game.players ) {
+            let p = game.players[ playerId ];
+            players.push({
+                id: p.id,
+                name: p.name,
+                type: p.type,
+                originX: p.originX,
+                originY: p.originY,
+                rotation: p.rotation,
+                isMirrored: p.isMirrored
+            });
+        }
+
+        // Holes. The replay viewer cannot calculate them, because the pattern "Kaleido" places them randomly //
+        let holeCells = [];
+        for ( let cellId in game.map.cells ) {
+            let cell = game.map.cells[ cellId ];
+            if ( cell.isHole ) {
+                holeCells.push( [ cell.x, cell.y ] );
+            }
+        }
+
+        return {
+            type: "header",
+            version: 2, // version 2 includes the deny reason of each intent, no colours, and the unit IDs are emoticons
+            gameId: this.gameId,
+            timestamp: new Date().toISOString(),
+            config: {
+                length: game.map.length,
+                shape: game.map.shape,
+                degreesOfFreedom: game.map.degreesOfFreedom,
+                resourcePattern: game.resourcePattern,
+                seed: this.seed,
+                unknownHoles: this.unknownHoles
+            },
+            players: players,
+            units: this.buildUnitRecords(),
+            holeCells: holeCells
+        };
+    }
+
+    buildUnitRecords() { // Build the snapshot of all the units, in global coords //
+        let units = [];
+        for ( let unitId in this.game.units ) {
+            let u = this.game.units[ unitId ];
+            units.push({
+                id: u.id,
+                x: u.currentCell.x,
+                y: u.currentCell.y,
+                playerId: u.currentPlayer.id
+            });
+        }
+        return units;
+    }
+
+    buildRoundRecord() { // Build an NDJSON round line (complete unit snapshot + all intents with outcomes in global coords) //
+        let game = this.game;
+
+        let intents = [];
+        for ( let unitId in game.units ) {
+            /* A converted unit inherits the intent of its attacker, so that the recording shows who converted it */
+            let attackerIntent = game.lastRound.conversions[ unitId ];
+            let intent = attackerIntent || game.lastRound.intents[ unitId ];
+            if ( !intent ) continue;
+
+            intents.push({
+                unitId: unitId,
+                action: intent.action,
+                fromX: intent.currentCell.x,
+                fromY: intent.currentCell.y,
+                toX: intent.step.nextCell.x,
+                toY: intent.step.nextCell.y,
+                direction: intent.step.direction,
+                outcome: attackerIntent ? Intent.Outcome.Denied : intent.outcome,
+                denyReason: intent.denyReason
+            });
+        }
+
+        return {
+            type: "round",
+            n: game.roundCounter,
+            units: this.buildUnitRecords(),
+            intents: intents
+        };
+    }
+
+    // ROUND RESULT //
+
+    buildRoundResult( playerId, includeEvents ) { // Build a RoundResult message for a specific player //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        let gamer = this.game.players[ playerId ];
+        if ( !gamer ) return null;
+
+        let cheats = this.getCheats( playerId );
+        let showAllUnits = cheats[ Game.Cheat.NoFogOfWar ];
+        let showIntents  = cheats[ Game.Cheat.ShowIntents ];
+        let map = this.game.map;
+
+        function toLocalCellId( cellId ) { // Translates the ID of a cell into local coordinates //
+            let parts = cellId.split( "," );
+            let gx = parseInt( parts[0] ), gy = parseInt( parts[1] );
+            let local = globalToLocal( gx, gy, gamer, map.length, map.shape );
+            return local.toString();
+        }
+
+        function toLocalDir( direction ) { // Translates a direction into the local one //
+            if ( !direction ) return direction;
+            return globalToLocalDirection( direction, gamer );
+        }
+
+        // Compute visibility //
+        let playerVisibleCellsMap = gamer.getVisibleCellsMap();
+
+        // Visible cells: IDs translated to local coordinates //
+        let visibleCells = [];
+        for ( let cellId in playerVisibleCellsMap ) {
+            visibleCells.push( toLocalCellId( cellId ) );
+        }
+
+        // Visible holes: IDs translated to local coordinates //
+        let visibleHoles = Object.keys( gamer.getVisibleHolesMap() ).map( toLocalCellId );
+
+        // Visited cells: IDs translated to local coordinates //
+        let visitedCells = [];
+        for ( let cellId in map.cells ) {
+            let cell = map.cells[ cellId ];
+            if ( cell.visitingPlayers[ playerId ] && !cell.isHole ) {
+                visitedCells.push( toLocalCellId( cellId ) );
+            }
+        }
+
+        // Visible units: coordinates translated to local //
+        let visibleUnits = [];
+        let visibleUnitIds = {};
+        for ( let unitId in this.game.units ) {
+            let unit = this.game.units[ unitId ];
+            let isVisible = showAllUnits || playerVisibleCellsMap[ unit.currentCell.id ];
+            if ( isVisible ) {
+                visibleUnitIds[ unitId ] = true;
+                let isFriendly = unit.currentPlayer.id === playerId;
+                let intentDirection = null;
+                if ( unit.currentIntent && (isFriendly || showIntents) ) {
+                    intentDirection = unit.currentIntent.step.direction;
+                    if ( intentDirection === Step.Direction.North && unit.currentIntent.action === Intent.Action.Hold ) {
+                        intentDirection = null;
                     }
                 }
-            );
-        }
-        return this.#selectableCellsMap;
-    }
-    getVisibleCellsMap() { // Gets the map from the ID of a cell to some cell. It encloses all the cells that are currently visible by this unit //
-        if ( !this.#visibleCellsMap ) {
-            this.#visibleCellsMap = {};
-            let thisUnit = this;
-            this.currentCell.getAdjacentCells().forEach(
-                function( adjacentCell, index ) {
-                    if ( !adjacentCell.isHole ) {
-                        thisUnit.#visibleCellsMap[ adjacentCell.id ] = adjacentCell;
-                        adjacentCell.visitingPlayers[ thisUnit.currentPlayer.id ] = true;
-                        adjacentCell.getAdjacentCells().forEach(
-                            function( otherAdjacentCell, otherIndex ) {
-                                if ( !otherAdjacentCell.isHole ) {
-                                    thisUnit.#visibleCellsMap[ otherAdjacentCell.id ] = otherAdjacentCell;
-                                    otherAdjacentCell.visitingPlayers[ thisUnit.currentPlayer.id ] = true;
-                                }
-                            }
-                        );
-                    }
-                }
-            );
-        }
-        return this.#visibleCellsMap;
-    }
-    resetVisibility() { // Resets the selectable and the visible cells. This is only necessary at the start of a new round //
-        this.#selectableCellsMap = null;
-        this.#visibleCellsMap = null;
-    }
-    getClosestSelectableCell( targetCell ) { // Gets a selectable cell that is the closest to the given target cell //
-        console.assert( targetCell && targetCell.id, "Null argument found on method", this, targetCell );
-        let closestSelectableCell = this.currentCell;
-        if ( closestSelectableCell.id !== targetCell.id) {
-            let targetSextant = this.currentCell.getSextantOf( targetCell ), selectableCellsMap = this.getSelectableCellsMap();
-            let minDistance = this.parentMap.diameter + 1, minTurnsNumber = 6;
-            for ( let selectableCellId in selectableCellsMap ) {
-                let selectableCell = selectableCellsMap[ selectableCellId ];
-                let distance = targetCell.distanceFrom( selectableCell );
-                let selectableCellSextant = this.currentCell.getSextantOf( selectableCell );
-                let turnsNumber = Compass.getTurnsNumber( selectableCellSextant, targetSextant );
-                if ( minDistance > distance || (minDistance === distance && minTurnsNumber > turnsNumber) ) {
-                    minDistance = distance;
-                    minTurnsNumber = turnsNumber;
-                    closestSelectableCell = selectableCell;
-                }
+                let localCoords = globalToLocal( unit.currentCell.x, unit.currentCell.y, gamer, map.length, map.shape );
+                visibleUnits.push({
+                    unitId: unit.id,
+                    x: localCoords[0],
+                    y: localCoords[1],
+                    isFriendly: isFriendly,
+                    faction: swapFactionForRecipient( unit.currentPlayer.faction, gamer.faction ),
+                    currentIntentDirection: toLocalDir( intentDirection )
+                });
             }
         }
-        return closestSelectableCell;
-    }
-    getFarthestSelectableCell( units ) { // Gets a selectable cell that is the farthest away from all the given units //
-        console.assert( units && Array.isArray( units ), "Null argument found on method", this, units );
-        let farthestSelectableCell = this.currentCell, selectableCellsMap = this.getSelectableCellsMap();
-        let maxDistance = 0, maxCloseDistance = 0;
-        for ( let selectableCellId in selectableCellsMap ) {
-            let selectableCell = selectableCellsMap[ selectableCellId ];
-            let distance = 0;
-            let closeDistance = 0;
-            units.forEach( function(unit, unitIndex) {
-                distance += unit.currentCell.distanceFrom( selectableCell );
-                if ( selectableCellsMap[unit.currentCell.id] ) {
-                    ++closeDistance;
-                }
-            } );
-            if ( maxDistance < distance || (maxDistance === distance && maxCloseDistance < closeDistance) ) {
-                maxDistance = distance;
-                maxCloseDistance = closeDistance;
-                farthestSelectableCell = selectableCell;
-            }
-        }
-        return farthestSelectableCell;
-    }
-    move() { // Moves this unit to the next cell //
-        let nextCell = this.currentIntent.step.nextCell;
-        console.assert( nextCell, "Null argument found on method", this );
-        console.assert( nextCell && !nextCell.currentUnit, "The cell is already occupied", this );
-        this.currentCell.removeCurrentUnit();
-        this.previousCell = this.currentCell;
-        this.currentCell = nextCell;
-        this.currentCell.setCurrentUnit( this );
-    }
-    defend( unit ) { // Makes this unit defend the escorted unit //
-        let nextCell = this.currentIntent.step.nextCell;
-        console.assert( unit, "Null argument found on method", this );
-        console.assert( nextCell, "Unable to find the cell with the friendly unit to defend", this, unit );
-        console.assert( nextCell && nextCell.currentUnit, "The cell to defend is not occupied by any unit", this, unit );
-        //console.assert( nextCell && nextCell.currentUnit && nextCell.currentUnit !== unit, "The unit that we need to defend is not present in the next cell", this );
-        //console.assert( nextCell && nextCell.currentUnit && unit.player !== this.player, "The unit that we need to defend belongs to a different player", this );
-        // DO NOTHING //
-    }
-    convertTo( player, oldIntent ) { // Converts this unit to the given player and assigns a given intent //
-        console.assert( player && oldIntent, "Nulll argument found on method", this, player, oldIntent );
-        //console.assert( player === this.player, "The unit to convert already belongs to the player", this, player );
-        if ( !this.parentGame.cheats[Game.Cheat.Invulnerable] ) {
-            if ( this.currentIntent && this.currentIntent.outcome === Intent.Outcome.Pending ) {
-                this.currentIntent.deniedBy( Intent.DenyReason.UnitConversion, oldIntent );
-            }
 
-            // Set a new intent for the unit: such intent is inherited from the enemy unit that converted this unit //
-            let newIntent = oldIntent.clone();
-            newIntent.player = this.currentPlayer;
-            newIntent.unit = this;
-            newIntent.outcome = Intent.Outcome.Denied;
-            this.previousIntent = newIntent;
-
-            // Transfer ownership of this unit from a player to the other //
-            this.currentPlayer.removeUnit( this );
-            this.previousPlayer = this.currentPlayer;
-            this.currentPlayer = player;
-            this.currentPlayer.addUnit( this );
-            this.convertedByIntent = oldIntent;
+        // Events: coordinates translated to local //
+        let events = [];
+        if ( includeEvents ) {
+            let knownEvents = GameEvent.getKnownEvents( this.roundEvents, playerId, visibleUnitIds );
+            for ( let i = 0; i < knownEvents.length; ++i ) {
+                let event = knownEvents[ i ];
+                let localFrom = globalToLocal( event.fromX, event.fromY, gamer, map.length, map.shape );
+                let localTo   = globalToLocal( event.toX, event.toY, gamer, map.length, map.shape );
+                let previousPlayer = this.game.players[ event.previousPlayerId ];
+                let newPlayer = previousPlayer ? this.game.units[ event.unitId ].currentPlayer : null;
+                events.push({
+                    eventType: event.eventType,
+                    unitId: event.unitId,
+                    fromX: localFrom[0],
+                    fromY: localFrom[1],
+                    toX: localTo[0],
+                    toY: localTo[1],
+                    direction: toLocalDir( event.direction ),
+                    previousFaction: previousPlayer ? swapFactionForRecipient( previousPlayer.faction, gamer.faction ) : null,
+                    newFaction: newPlayer ? swapFactionForRecipient( newPlayer.faction, gamer.faction ) : null,
+                    attackerUnitId: event.attackerUnitId
+                });
+            }
         }
-    }
-    hold() { // Makes this unit hold the current position //
-        // DO NOTHING //
+
+        return {
+            type: "RoundResult",
+            roundNumber: this.game.roundCounter,
+            visibleCells: visibleCells,
+            visibleHoles: visibleHoles,
+            visitedCells: visitedCells,
+            visibleUnits: visibleUnits,
+            events: events,
+            playerStats: {
+                playerUnitCount: gamer.getTotalUnits(),
+                totalUnitCount: this.game.getTotalUnits(),
+                playerStatus: gamer.status
+            }
+        };
     }
 }
 
-class Instant { // An instant represents an elapsed unit of time, usually 1 second; a round is processed every instant //
-    //TODO tick? beat?
-}
-
-class Intent { // An intent represents an objective that the player assigned to some unit
+class Client { // Whoever is connected to the server //
     // INSTANCE PROPERTIES //
-    unit; // the unit this intent is for
-    parentGame; // a reference to the parent game
-    player; // player setting this intent
-    currentCell; // the cell currently occupied by this unit
-    targetCell; // the cell targeted by the player
-    targetUnit; // the unit targeted by the player, if any
-    step; // the step fulfilling this intent on the next round
-    action; // action intended by this intent
-    parentRound; // reference to the parent round of this intent
-    id; // generated automatically when this intent is included in some round
-    denyReason; // the reason why this intent was denied
-    denier; // the intents that caused the denial of this intent
-    outcome = Intent.Outcome.Pending; // final outcome of this intent
-    hasMoved = false; // true if (and only if) this intent was granted and the unit has moved to a new cell
+    connection;  // the conversation with this client
+    game = null; // the HostedGame that this client is playing, if any
+    seat = null; // the Seat that this client is taking in that game
+
+    // CONSTRUCTOR //
+    constructor( connection ) {
+        console.assert( connection, "Null argument found on constructor", connection );
+        this.connection = connection;
+    }
+}
+
+class Seat { // The place of one remote player in one game //
+    // INSTANCE PROPERTIES //
+    playerId;        // ID of the player
+    playerType;      // type of the player, either Human or External
+    defaultName;     // name for a player that does not choose any
+    key;             // secret that proves who owns this seat. The client uses it to come back
+    client = null;   // the Client that is playing, or null if nobody is connected
+    isTaken = false; // true if this seat has an owner, even when it is not connected
+
+    // CONSTRUCTOR //
+    constructor( playerId, playerType, defaultName ) {
+        console.assert( playerId && playerType && defaultName, "Null argument found on constructor", playerId, playerType, defaultName );
+        this.playerId = playerId;
+        this.playerType = playerType;
+        this.defaultName = defaultName;
+        this.release();
+    }
+
+    // METHODS //
+    release() { // Makes this seat available to anybody. The previous owner cannot come back //
+        this.key = generateUUID();
+        this.isTaken = false;
+    }
+}
+
+class HostedGame { // One of the games of a server, together with its players //
+    // INSTANCE PROPERTIES //
+    controller;           // the ServerController of this game
+    seats;                // list of Seat, one for each remote player. A seat disappears when a computer player replaces its owner
+    isForOnePlayer;       // true if there is only one remote player since the start
+    isCustom;             // true if a client has chosen the options of this game. In such case, the game lasts only as long as its players stay
+    lastTime = Date.now(); // the last time when somebody was here
 
     // STATIC PROPERTIES //
-    static Outcome = Object.freeze({
-        "Granted": "Granted", /* this intent was granted */
-        "Denied":  "Denied",  /* this intent was denied */
-        "Pending": "Pending"  /* this intent is pending action */
-    });
-    static DenyReason = Object.freeze({
-        "CircularLoop":           "CircularLoop",          /* this intent comes back in some loop of intents */
-        "UnitConversion":         "UnitConversion",        /* this intent is denied due to its unit being converted */
-        "MovementBlock":          "MovementBlock",         /* this intent of movement is blocked by some other unit */
-        "MovementHole":           "MovementHole",          /* this intent of movement is blocked by a hole in the board */
-        "ConversionBlock":        "ConversionBlock",       /* this intent of conversion is deflected by some other unit */
-        "UnforeseenConsequences": "UnforeseenConsequences" /* this intent was denied due to unforeseen consequences */
-    });
-    static Action = Object.freeze({
-        "Hold":    "Hold",    /* this intent is about holding position */
-        "Move":    "Move",    /* this intent is about moving to another position */
-        "Chase":   "Chase",   /* this intent is about chasing and capturing an enemy unit */
-        "Escort":  "Escort",  /* this intent is about escorting and defending a friendly unit */
-        "March":   "March"    /* this intent is about marching in a specified direction */
-        /*"Harvest": "Harvest", /* this intent is about harvesting resources from the map */
-        /*"Group":   "Group",   /* this intent is about regrouping in some position of the map */
-        /*"Scout":   "Scout",   /* this intent is about scouting new regions of the map */
-        /*"Align":   "Align",   /* this intent is about forming a trasversal line on the map */
-        /*"Swarm":   "Swarm",   /* this intent is about forming a swarm circling around an area of the map */
-        /*"Patrol":  "Patrol",  /* this intent is about patrolling an area of the map */
+    static State = Object.freeze({
+        "Waiting": "waiting for players", /* somebody has either left or never arrived, so the game is paused */
+        "Playing": "playing",
+        "Over":    "over"
     });
 
     // CONSTRUCTOR //
-    constructor( unit, targetCell, isMarching = false ) {
-        console.assert( unit && targetCell, "Null argument found on constructor", unit, targetCell );
-        this.unit = unit;
-        this.parentGame = unit.parentGame;
-        this.player = unit.currentPlayer;
-        this.currentCell = unit.currentCell;
-        this.targetCell = targetCell;
-        this.targetUnit = ( this.player.getPlayerVisibleCellsMap()[targetCell.id] ) ? targetCell.currentUnit : null;
-        this.step = new Step( unit, this.getNextCell() );
-        this.action = !this.targetUnit ? Intent.Action.Move : ( this.targetUnit.currentPlayer.id !== unit.currentPlayer.id ) ? Intent.Action.Chase : ( unit.currentCell.id === this.targetCell.id ) ? Intent.Action.Hold : Intent.Action.Escort;
-        if ( isMarching && this.action !== Intent.Action.Hold ) {
-            this.targetCell = null;
-            this.targetUnit = null;
-            this.action = Intent.Action.March;
-        }
+    constructor( controller, isCustom ) {
+        console.assert( controller, "Null argument found on constructor", controller );
+        this.controller = controller;
+        this.isCustom = isCustom;
+        this.seats = controller.remotePlayerIds.map( function( playerId ) {
+            let gamer = controller.game.players[ playerId ];
+            return new Seat( playerId, gamer.type, gamer.name );
+        } );
+        this.isForOnePlayer = this.seats.length === 1;
     }
 
     // METHODS //
-    getNextCell() { // Gets the most logical selectable cell for this intent //
-        return this.unit.getClosestSelectableCell( this.targetCell );
+    getState() { // Gets the state of this game: a value of HostedGame.State //
+        if ( this.controller.isOver() ) return HostedGame.State.Over;
+        return this.seats.every( function( seat ) { return seat.client; } ) ? HostedGame.State.Playing : HostedGame.State.Waiting;
     }
-    deniedBy( denyReason, denier ) { // Denies the current intent and explains the reason why //
-        console.assert( denyReason && denier, "Null argument found on method", this, denyReason, denier );
-        if ( this.outcome === Intent.Outcome.Pending ) {
-            this.outcome = Intent.Outcome.Denied;
-            this.denyReason = denyReason;
-            this.denier = denier;
-            this.unit.intentHistory.push( this );
-            this.unit.previousIntent = this;
-            this.unit.currentIntent = null;
+    hasClients() { // Checks if at least one client is connected to this game //
+        return this.seats.some( function( seat ) { return seat.client; } );
+    }
+    getSeat( playerId ) { // Gets the seat of a remote player, or throws an error if there is no such player //
+        let seat = this.seats.find( function( seat ) { return seat.playerId === playerId; } );
+        if ( !seat ) throw new Error( "There is no such player. The players of this game are: " + this.controller.remotePlayerIds.join( ", " ) );
+        return seat;
+    }
+    getFreeSeat( playerType ) { // Gets a seat available to some type of player, if any //
+        console.assert( playerType, "Null argument found on method", this, playerType );
+        return this.seats.find( function( seat ) { return !seat.isTaken && seat.playerType === playerType; } );
+    }
+    getSeatFor( playerType, seatKey ) { // Gets the seat for a client that knows the ID of this game, if any //
+        console.assert( playerType, "Null argument found on method", this, playerType );
+        let ownSeat = this.seats.find( function( seat ) { return seat.key === seatKey; } );
+        /* When a game has one seat only, its ID is enough to come back from anywhere */
+        let onlySeat = this.isForOnePlayer ? this.seats.find( function( seat ) { return seat.playerType === playerType; } ) : null;
+        return ownSeat || onlySeat || this.getFreeSeat( playerType );
+    }
+    isOpenTo( playerType ) { // Checks if this game is suitable for a client that does not ask for any specific game //
+        console.assert( playerType, "Null argument found on method", this, playerType );
+        /* Nobody likes to wait for somebody that has already left */
+        return !this.isCustom && !!this.getFreeSeat( playerType ) && this.seats.every( function( seat ) { return !seat.isTaken || seat.client; } );
+    }
+}
+
+class GameServer { // Hosts many games at the same time. The host decides the options, and all the players connect in the same way: people, trained AIs, and training programs //
+    // INSTANCE PROPERTIES //
+    games = {};      // map: gameId → HostedGame
+    settings;        // the GameSettings of the next games
+    #log;            // function that receives a short text about what has just happened
+    #archive;        // where the recordings are: an object with the methods createRecorder( gameId ), getRecordings(), and read( gameId, onRead )
+
+    // STATIC PROPERTIES //
+    static MAX_GAMES = 1000;     // a safety limit, since anybody can connect
+    static REMINDER_TIME = 5000; // milliseconds before telling a player that the others are waiting
+
+    // CONSTRUCTOR //
+    constructor( settings, log, archive ) {
+        console.assert( settings && log && archive, "Null argument found on constructor", settings, log, archive );
+        this.settings = settings;
+        this.#log = log;
+        this.#archive = archive;
+    }
+
+    // FUNCTIONS //
+    static getShortId( gameId ) { // Gets the first characters of an ID: they are easier to read, and enough to recognise a game //
+        console.assert( gameId, "Null argument found on function", gameId );
+        return gameId.slice( 0, 8 );
+    }
+
+    // METHODS //
+    addConnection( connection ) { // Listens to a new client //
+        console.assert( connection, "Null argument found on method", this, connection );
+        let server = this;
+        let client = new Client( connection );
+        connection.onMessage = function( message ) {
+            server.handleMessage( client, message );
+        };
+        connection.onClose = function() {
+            server.removeFromGame( client );
+        };
+    }
+    handleMessage( client, message ) { // Handles a message coming from a client //
+        console.assert( client, "Null argument found on method", this, client );
+        if ( message.type === "JoinGame" ) {
+            this.joinGame( client, message );
+        } else if ( message.type === "SubmitCommands" && client.game ) {
+            /* The client cannot choose which player it is */
+            client.game.controller.handleSubmitCommands( { ...message, playerId: client.seat.playerId } );
+        } else if ( message.type === "Resign" && client.game ) {
+            this.resign( client );
+        } else if ( message.type === "GetRecording" ) {
+            this.sendRecording( client, message.gameId );
         }
     }
-    granted() { // Grants the current intent //
-        console.assert( this.outcome === Intent.Outcome.Pending, "This intent has already been processed", this );
-        if ( this.step.nextCell.currentUnit ) {
-            if ( this.step.nextCell.currentUnit.currentPlayer.id === this.unit.currentPlayer.id ) {
-                if ( this.unit.currentCell.id !== this.step.nextCell.id ) {
-                    this.unit.defend( this.step.nextCell.currentUnit );
-                } else {
-                    this.unit.hold();
-                }
+    joinGame( client, message ) { // Gives a seat to a client, either in some specific game or in the most suitable one //
+        console.assert( client && message, "Null argument found on method", this, client, message );
+        this.removeFromGame( client );
+        let playerType = Gamer.isRemoteType( message.playerType ) ? message.playerType : Gamer.Type.Human;
+        let game, seat;
+        try {
+            if ( message.gameId ) {
+                if ( !Object.hasOwn( this.games, message.gameId ) ) throw new Error( "The server does not know this game: it may have been erased" );
+                game = this.games[ message.gameId ];
+                seat = game.getSeatFor( playerType, message.seatKey );
+                if ( !seat ) throw new Error( "There is no room for you in this game. If you were playing it, somebody else has taken your place" );
+            } else if ( message.settings ) {
+                if ( !this.settings.isOn( "customGames" ) ) throw new Error( "The options are up to the server: it does not allow custom games" );
+                game = this.startGame( this.settings.getCopyWith( message.settings, false ), true );
             } else {
-                this.step.nextCell.currentUnit.convertTo( this.unit.currentPlayer, this );
+                game = Object.values( this.games ).find( function( game ) { return game.isOpenTo( playerType ); } );
+                if ( !game && !this.settings.getList( "players" ).includes( playerType ) ) throw new Error( "The games of this server are not for " + playerType + " players" );
+                if ( !game ) game = this.startGame( this.settings );
             }
-        } else {
-            this.unit.move();
-            this.hasMoved = true;
+            if ( !seat ) seat = game.getFreeSeat( playerType );
+            if ( !seat ) throw new Error( "There is no seat for " + playerType + " players" );
+        } catch ( e ) {
+            client.connection.send( { type: "JoinRefused", reason: e.message } );
+            return;
         }
-        this.outcome = Intent.Outcome.Granted;
-        this.unit.intentHistory.push( this );
-        this.unit.previousIntent = this;
-        this.unit.currentIntent = null;
-    }
-    clone() { // Clones the current intent //
-        let clonedIntent;
-        if ( this.targetUnit && this.targetUnit.id !== this.unit.id && this.unit.currentPlayer.getPlayerVisibleCellsMap()[ this.targetUnit.currentCell.id ] ) {
-            clonedIntent = new Intent( this.unit, this.targetUnit.currentCell );
-        } else if ( this.targetCell && !this.targetCell.isHole && this.targetCell.id !== this.unit.currentCell.id ) {
-            clonedIntent = new Intent( this.unit, this.targetCell );
-        } else {
-            let newTargetX  = this.step.incrementCoordX + this.unit.currentCell.x;
-            let newTargetY  = this.step.incrementCoordY + this.unit.currentCell.y;
-            let newTargetId = this.parentGame.map.getCanonicalCoords( newTargetX, newTargetY ).toString();
-            let targetCell = this.currentCell.parentMap.cells[ newTargetId ];
-            console.assert( targetCell, "New target not found", this );
-            clonedIntent = new Intent( this.unit, targetCell, true );
+
+        // Only one client at a time can take the seat //
+        if ( seat.client ) {
+            let previousClient = seat.client;
+            this.removeFromGame( previousClient );
+            previousClient.connection.close( "This game has been opened somewhere else" );
         }
-        return clonedIntent;
+        seat.client = client;
+        seat.isTaken = true;
+        client.game = game;
+        client.seat = seat;
+        let name = GameSettings.getValidName( message.name ) || seat.defaultName;
+        game.controller.setPlayerName( seat.playerId, name );
+        game.controller.isReminderSent = false; // whoever comes back may not know that the others are waiting
+        this.#logGame( game, seat.playerId + " (" + name + ", " + seat.playerType + ") has joined" );
+        game.controller.sendCurrentState( seat.playerId );
     }
-    rotateClockWise() { // Rotates the current intent in clockwise order //
-        this.step.rotateClockWise();
-        this.targetCell = null;
-        this.targetUnit = null;
-        this.action = Intent.Action.March;
-    }
-    rotateAnticlockWise() { // Rotates the current intent in anti-clockwise order //
-        this.step.rotateAnticlockWise();
-        this.targetCell = null;
-        this.targetUnit = null;
-        this.action = Intent.Action.March;
-    }
-}
+    startGame( settings, isCustom = false ) { // Starts a new game, and returns it. Its players can join it later //
+        let server = this;
+        this.eraseOldGames();
+        if ( Object.keys( this.games ).length >= GameServer.MAX_GAMES ) throw new Error( "The server is full" );
 
-class Player { // A player represents one of the gamers. Different types of players will behave differently //
-    // INSTANCE PROPERTIES //
-    id;   // ID of this player. Automatically assigned
-    name; // name chosen by this player
-    type; // type of this player
-    startingCell; // cell in which this player starts the game
-    startingRotation; // rotation in which this player starts the game
-    units = {}; // map from unit ID to unit. It encloses all the units that belong to this player
-    status = Player.Status.Playing; // current status of this player
-    parentGame; // reference to the parent game
-    //userId; // ID of the user that is currently interpreting this player
-
-    // STATIC PROPERTIES //
-    static counter = 0; // simple counter
-    static Type = Object.freeze({
-        "Passive":    "Passive",    /* computer player with no reaction, positioned at regular intervals */
-        "Fugitive":   "Fugitive",   /* computer player that flees away as soon an enemy becomes visible, then keeps getting far */
-        "Solitary":   "Solitary",   /* computer player that runs out-of-sight as soon as an enemy becomes visible, but stays still otherwise */
-        "Retiring":   "Retiring",   /* computer player that steps back as soon as an enemy gets closeby, but stays still otherwise */
-        "Defensive":  "Defensive",  /* computer player that attacks as soon as an enemy gets closeby, but stays still otherwise */
-        "Aggressive": "Aggressive", /* computer player that attacks as soon as an enemy becomes visible, but stays still otherwise */
-        "Hunter":     "Hunter",     /* computer player that attacks as soon as an enemy becomes visible, then walks randomly until a new prey is found */
-        "Marching":   "Marching",   /* computer player that marches in a random direction */
-        "Drunkard":   "Drunkard",   /* computer player that walks randomly */
-        "Human":      "Human"       /* player controlled by a human */
-    });
-    static Status = Object.freeze({
-        "Playing":    "Playing",   /* this player is still playing */
-        "Defeated":   "Defeated",  /* this player has been defeated */
-        "Victorious": "Victorious" /* this player is victorious */
-    });
-
-    // CONSTRUCTOR //
-    constructor( name, type = Player.Type.Human ) {
-        this.id = "p" + (++Player.counter);
-        this.name = name ? name : "Player Number " + this.id;
-        this.type = type;
+        let gameId = generateUUID();
+        let game;
+        let controller = new ServerController( function( message, playerId ) {
+            let seat = game && game.seats.find( function( seat ) { return seat.playerId === playerId; } );
+            if ( message.type === "GameInit" ) message.seatKey = seat ? seat.key : null;
+            if ( seat && seat.client ) seat.client.connection.send( message );
+        }, settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
+        controller.startGame( { ...settings.getGameConfig(), gameId: gameId } );
+        game = new HostedGame( controller, isCustom );
+        this.games[ gameId ] = game;
+        this.#logGame( game, "started with seed " + controller.seed );
+        return game;
     }
-
-    // METHODS //
-    setStartingCell( cell ) { // Sets the starting point of this player, corresponding to its center of the map //
-        console.assert( cell, "Null argument found on method", this, cell );
-        this.startingCell = cell;
+    removeFromGame( client ) { // Takes note that a client has left its game, if any. Its seat is still reserved //
+        console.assert( client, "Null argument found on method", this, client );
+        let game = client.game;
+        let seat = client.seat;
+        if ( !game ) return;
+        client.game = null;
+        client.seat = null;
+        seat.client = null;
+        game.lastTime = Date.now();
+        this.#logGame( game, seat.playerId + " has left" );
+        game.controller.withdrawCommands( seat.playerId );
+        if ( game.isCustom && !game.hasClients() ) this.endGame( game.controller.gameId );
     }
-    getStartingRotation( sextant ) { // Sets the starting rotation of this player, corresponding to its North direction //
-        console.assert( sextant, "Null argument found on method", this, sextant );
-        this.startingRotation = sextant;
+    kick( gameId, playerId ) { // Frees a seat, so that somebody else can take it. The game waits for the new player //
+        let game = this.games[ gameId ];
+        let seat = game.getSeat( playerId );
+        let client = seat.client;
+        if ( client ) {
+            this.removeFromGame( client );
+            client.connection.close( "The server has given your seat to somebody else" );
+        }
+        seat.release();
+        game.controller.setPlayerName( playerId, seat.defaultName );
+        this.#logGame( game, playerId + " has been kicked" );
     }
-    getTotalUnits() { // Gets the total number of units currently owned by this player //
-        return Object.keys( this.units ).length;
+    replacePlayer( gameId, playerId, reason ) { // Lets a computer player take the place of a player, so that the others can go on //
+        let game = this.games[ gameId ];
+        let client = game.getSeat( playerId ).client;
+        if ( game.controller.isOverForPlayer( playerId ) ) throw new Error( "The game is already over for this player" );
+        this.#removeSeat( game, playerId );
+        if ( client ) client.connection.close( reason );
     }
-    addUnit( unit ) { // Adds a unit to the player //
-        console.assert( unit, "Null argument found on method", this, unit );
-        this.units[ unit.id ] = unit;
+    resign( client ) { // Lets a player give up. The others go on against a computer player //
+        console.assert( client, "Null argument found on method", this, client );
+        let game = client.game;
+        let playerId = client.seat.playerId;
+        if ( game.controller.isOverForPlayer( playerId ) ) return;
+        game.controller.sendGameOver( playerId, true );
+        this.#logGame( game, playerId + " has resigned" );
+        this.#removeSeat( game, playerId );
     }
-    removeUnit( unit ) { // Removes a unit from the player //
-        console.assert( unit, "Null argument found on method", this, unit );
-        delete this.units[ unit.id ];
+    #removeSeat( game, playerId ) { // Gives the units of a player to a computer player, until the end of the game //
+        console.assert( game && playerId, "Null argument found on method", this, game, playerId );
+        let seat = game.getSeat( playerId );
+        if ( seat.client ) {
+            seat.client.game = null;
+            seat.client.seat = null;
+        }
+        game.seats = game.seats.filter( function( otherSeat ) { return otherSeat !== seat; } );
+        let botType = this.settings.get( "substitute" );
+        this.#logGame( game, playerId + " is now a computer player (" + botType + ")" );
+        game.controller.replacePlayer( playerId, botType );
+        if ( game.isCustom && !game.hasClients() ) this.endGame( game.controller.gameId );
     }
-    getPlayerVisibleCellsMap() { // Gets a map from the ID of a cell to the cell. It encloses all the cells that are currently visible by this player
-        let playerVisibleCellsMap = {};
-        for ( let unitId in this.units ) {
-            let unit = this.units[ unitId ];
-            let visibleCellsMap = unit.getVisibleCellsMap();
-            for ( let unitVisibleCellId in visibleCellsMap ) {
-                //let unitVisibleCell = visibleCellsMap[ unitVisibleCellId ];
-                playerVisibleCellsMap[ unitVisibleCellId ] = true; //unitVisibleCell;
+    checkLatePlayers() { // Takes care of the players that are keeping the others waiting: at first they are reminded, then they are replaced. It must be called regularly //
+        let maxWait = this.settings.getNumber( "maxWait" );
+        for ( let gameId in this.games ) {
+            let controller = this.games[ gameId ].controller;
+            if ( controller.waitingTime === null ) continue;
+            let time = Date.now() - controller.waitingTime;
+            if ( maxWait !== null && time >= maxWait*60*1000 ) {
+                controller.getLatePlayerIds().forEach( function( playerId ) {
+                    this.replacePlayer( gameId, playerId, "You kept the others waiting for too long: a computer player has taken your place" );
+                }, this );
+            } else if ( time >= GameServer.REMINDER_TIME && !controller.isReminderSent ) {
+                controller.remindLatePlayers( maxWait );
             }
         }
-        return playerVisibleCellsMap;
     }
-    chooseNewIntents() {
-        switch( this.type ) {
-            case Player.Type.Passive:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    unit.setHoldIntent();
-                }
-                break;
-            case Player.Type.Fugitive:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let visibleCellsMap = unit.getVisibleCellsMap();
-                    let visibleEnemyUnits = [];
-                    for ( let visibleCellId in visibleCellsMap ) {
-                        let visibleCell = visibleCellsMap[ visibleCellId ];
-                        if ( visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                            // If there is any visible enemy, get away from it //
-                            visibleEnemyUnits.push( visibleCell.currentUnit );
-                        }
-                    }
-                    if ( visibleEnemyUnits.length === 0 ) {
-                        // If a previous non-hold intent has been found, clone it; otherwise, assign a random intent //
-                        let oldIntent = unit.previousIntent;
-                        if ( oldIntent && oldIntent.action !== Intent.Action.Hold ) {
-                            this.parentGame.addIntent( oldIntent.clone() );
-                        } else {
-                            unit.setRandomIntent();
-                        }
-                    } else {
-                        unit.setTargetIntent( unit.getFarthestSelectableCell(visibleEnemyUnits) );
-                    }
-                }
-                break;
-            case Player.Type.Solitary:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let visibleCellsMap = unit.getVisibleCellsMap();
-                    let visibleEnemyUnits = [];
-                    for ( let visibleCellId in visibleCellsMap ) {
-                        let visibleCell = visibleCellsMap[ visibleCellId ];
-                        if ( visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                            // If there is any visible enemy, get away from it //
-                            visibleEnemyUnits.push( visibleCell.currentUnit );
-                        }
-                    }
-                    if ( visibleEnemyUnits.length === 0 ) {
-                        unit.setHoldIntent();
-                    } else {
-                        unit.setTargetIntent( unit.getFarthestSelectableCell(visibleEnemyUnits) );
-                    }
-                }
-                break;
-            case Player.Type.Retiring:
-            // Loop over the units of the player //
-            for ( let unitId in this.units ) {
-                let unit = this.units[ unitId ];
-                let selectableEnemyUnits = [];
-                let selectableCellsMap = unit.getSelectableCellsMap();
-                for ( let selectableCellId in selectableCellsMap ) {
-                    let selectableCell = selectableCellsMap[ selectableCellId ];
-                    if ( selectableCell.currentUnit && selectableCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                        // If there is any visible enemy, get away from it //
-                        selectableEnemyUnits.push( selectableCell.currentUnit );
-                    }
-                }
-                if ( selectableEnemyUnits.length === 0 ) {
-                    unit.setHoldIntent();
-                } else {
-                    unit.setTargetIntent( unit.getFarthestSelectableCell(selectableEnemyUnits) );
-                }
-            }
-            break;
-            case Player.Type.Defensive:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let intent;
-                    let selectableCellsMap = unit.getSelectableCellsMap();
-                    for ( let selectableCellId in selectableCellsMap ) {
-                        let selectableCell = selectableCellsMap[ selectableCellId ];
-                        if ( selectableCell.currentUnit && selectableCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                            // If there is any selectable enemy, attack it //
-                            intent = new Intent( unit, selectableCell );
-                        }
-                    }
-                    if ( intent ) {
-                        this.parentGame.addIntent( intent );
-                    } else {
-                        unit.setHoldIntent();
-                    }
-                }
-                break;
-            case Player.Type.Aggressive:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let selectableCellsMap = unit.getSelectableCellsMap();
-                    let visibleCellsMap = unit.getVisibleCellsMap();
-                    let intent;
-                    for ( let selectableCellId in selectableCellsMap ) {
-                        let selectableCell = selectableCellsMap[ selectableCellId ];
-                        if ( selectableCell.currentUnit && selectableCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                            // If there is any selectable enemy, attack it //
-                            intent = new Intent( unit, selectableCell );
-                        }
-                    }
-                    if ( !intent ) {
-                        for ( let visibleCellId in visibleCellsMap ) {
-                            let visibleCell = visibleCellsMap[ visibleCellId ];
-                            if ( visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                                // If there is any visible enemy, attack it //
-                                intent = new Intent( unit, visibleCell );
-                            }
-                        }
-                    }
-                    if ( intent ) {
-                        this.parentGame.addIntent( intent );
-                    } else {
-                        unit.setHoldIntent();
-                    }
-                }
-                break;
-            case Player.Type.Hunter:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let selectableCellsMap = unit.getSelectableCellsMap();
-                    let visibleCellsMap = unit.getVisibleCellsMap();
-                    let intent;
-                    for ( let selectableCellId in selectableCellsMap ) {
-                        let selectableCell = selectableCellsMap[ selectableCellId ];
-                        if ( selectableCell.currentUnit && selectableCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                            // If there is any selectable enemy, attack it //
-                            intent = new Intent( unit, selectableCell );
-                        }
-                    }
-                    if ( !intent ) {
-                        for ( let visibleCellId in visibleCellsMap ) {
-                            let visibleCell = visibleCellsMap[ visibleCellId ];
-                            if ( visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer.id !== unit.currentPlayer.id ) {
-                                // If there is any visible enemy, attack it //
-                                intent = new Intent( unit, visibleCell );
-                            }
-                        }
-                    }
-                    if ( intent ) {
-                        this.parentGame.addIntent( intent );
-                    } else {
-                        unit.setRandomIntent();
-                    }
-                }
-                break;
-            case Player.Type.Marching:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let oldIntent = unit.previousIntent;
-                    // If a previous non-hold intent has been found, clone it; otherwise, assign a random intent //
-                    if ( oldIntent && oldIntent.action !== Intent.Action.Hold ) {
-                        this.parentGame.addIntent( oldIntent.clone() );
-                    } else {
-                        unit.setRandomIntent();
-                    }
-                }
-                break;
-            case Player.Type.Drunkard:
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    // 40% of the times, assign a hold intent; otherwise, assign a random intent //
-                    if ( Math.random() < 0.4 ) {
-                        unit.setHoldIntent();
-                    } else {
-                        unit.setRandomIntent();
-                    }
-                }
-                break;
-            default: //Player.Type.Human
-                // Loop over the units of the player //
-                for ( let unitId in this.units ) {
-                    let unit = this.units[ unitId ];
-                    let oldIntent = unit.previousIntent;
-                    if ( oldIntent ) {
-                        this.parentGame.addIntent( oldIntent.clone() );
-                    } else {
-                        unit.setHoldIntent();
-                    }
-                }
-                break;
+    endGame( gameId ) { // Ends a game and releases its memory //
+        let game = this.games[ gameId ];
+        delete this.games[ gameId ];
+        this.#disconnectAll( game, "The server has ended this game" );
+        game.controller.closeRecording();
+        this.#logGame( game, "erased" );
+    }
+    eraseOldGames() { // Erases the games that nobody has been playing for too long //
+        let server = this;
+        let oldestTime = Date.now() - this.settings.getNumber( "keepHours" )*60*60*1000;
+        Object.keys( this.games ).forEach( function( gameId ) {
+            let game = server.games[ gameId ];
+            if ( !game.hasClients() && game.lastTime < oldestTime ) server.endGame( gameId );
+        } );
+    }
+    getRecordings() { // Gets the list of the complete recordings, from the most recent: { gameId, time } //
+        return this.#archive.getRecordings().filter( function( recording ) { return !this.isBeingRecorded( recording.gameId ); }, this );
+    }
+    isBeingRecorded( gameId ) { // Checks if the recording of a game is not complete yet //
+        return Object.hasOwn( this.games, gameId ) && !!this.games[ gameId ].controller.recorder;
+    }
+    sendRecording( client, gameId ) { // Sends a recording to whoever knows the ID of its game //
+        console.assert( client, "Null argument found on method", this, client );
+        /* A recording shows everything, so nobody can have it while somebody is still playing */
+        if ( this.isBeingRecorded( gameId ) ) {
+            client.connection.send( { type: "RecordingRefused", reason: "Somebody is still playing this game. Its recording will be available at the end" } );
+            return;
         }
+        this.#archive.read( gameId, function( text ) {
+            client.connection.send( text ? { type: "Recording", gameId: gameId, text: text } : { type: "RecordingRefused", reason: "The server does not have the recording of this game" } );
+        } );
+    }
+    hasGamesInProgress() { // Checks if closing this server would erase some game that is not over //
+        return Object.values( this.games ).some( function( game ) { return !game.controller.isOver(); } );
+    }
+    close() { // Ends all the games //
+        for ( let gameId in this.games ) {
+            this.#disconnectAll( this.games[ gameId ], "The server has been closed, and its games are gone" );
+        }
+        this.games = {};
+    }
+    #disconnectAll( game, reason ) { // Closes the conversation with all the players of a game //
+        console.assert( game && reason, "Null argument found on method", this, game, reason );
+        game.seats.forEach( function( seat ) {
+            if ( !seat.client ) return;
+            seat.client.game = null;
+            seat.client.seat = null;
+            seat.client.connection.close( reason );
+            seat.client = null;
+        } );
+    }
+    #logGame( game, text ) { // Logs something about a game //
+        console.assert( game && text, "Null argument found on method", this, game, text );
+        this.#log( "Game " + GameServer.getShortId( game.controller.gameId ) + ": " + text );
     }
 }

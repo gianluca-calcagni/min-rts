@@ -1,21 +1,12 @@
 "use strict";
 
-// Model:          Gamer     Position    Map      Unit     Round      Command    Game
-// Controllers:    Player    Cell        Board    Piece    Instant    Intent     Play
+// Server (domain.js): Game     Map     Cell     Unit     Round     Intent     Gamer
+// Client:             Play     Board   Position Piece    Order     Command    Pathfinder
+// Shared (utils.js):  Compass  Faction GameEvent         SeededRandom
 
 // The map must be isotropic ( = no special directions ) and homogeneous ( = no special places ) so to make the game as fair as possible
 
-//TODO minimise state of all the classes; example: unit state = id (immutable), position id, player id, direction.
-//TODO swap position with cell
-//TODO include getSecondAdjacentCells() as singleton, then remove getVisibleCells
 // CLASSES //
-
-class Gamer { // A gamer represents one participant of the game. Different gamers may behave differently or have different roles in respect to the game
-    //TODO
-    //TODO add viewers
-    //TODO show pieces on defeat
-    //TODO add distance from center on Cell class
-}
 
 class Cell { // Represents an internal cell of some map. Only cells can be occupied or visited by units
     // INSTANCE PROPERTIES //
@@ -24,10 +15,11 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     x;   // absolute coordinate X of this cell in the parent map
     y;   // absolute coordinate Y of this cell in the parent map
     isHole; // true if (and only if) this cell is a hole in the map. Holes cannot be occupied by units
-    sextant; // the sextant where this cell lies, based on the absolute coordinates of the map
     currentUnit; // a reference to some unit that is occupying this cell
-    visitingPlayers = {}; // map from player ID to player; contains the players that had visibility over this cell in the past
+    visitingPlayers = {}; // map from player ID to true; contains the players that had visibility over this cell (or this hole) in the past
     #adjacentCells; // list of all the adjacent cells, starting from the North direction in clockwise order
+    #visibleCells; // list of all the cells that can be seen from this cell
+    #visibleHoles; // list of all the holes that can be seen from this cell
 
     // CONSTRUCTOR //
     constructor( map, id, x, y ) {
@@ -37,55 +29,12 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
         this.x = x;
         this.y = y;
         this.isHole = Map.isHole( x, y, map.degreesOfFreedom );
-        this.sextant = Compass.getSextant( x, y );
-    }
-
-    // FUNCTIONS //
-    static getCartesianCoordinatesByHexagonalCoordinates( x, y ) { // Returns the cartesian coordinates of the given (hexagonal) absolute coordinates //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null arguments found on function", x, y );
-        return [ x + y*0.5, y*0.8660 ]; /* 0.8660 = sqrt(3)/2 */
-    }
-    static getHexagonalCoordinatesByCartesianCoordinates( x, y ) { // Returns the absolute (hexagonal) coordinates of the given cartesian coordinates //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null arguments found on function", x, y );
-        return [ x - y*0.5773, y*1.1547 ]; /* 0.5773 = sqrt(3)/3, 1.1547 = 2*sqrt(3)/3 */
     }
 
     // METHODS //
-    distanceFrom( that ) { // Calculates the distance and the sextant between two cells //
+    distanceFrom( that ) { // Delegates to shared getDistance in utils.js //
         console.assert( that && Number.isInteger(that.x) && Number.isInteger(that.y), "Null argument found on method", this, that );
-        let cellCoords = this.parentMap.getCanonicalCoords( that.x - this.x, that.y - this.y );
-        let deltaX = cellCoords[ 0 ];
-        let deltaY = cellCoords[ 1 ];
-        switch( this.parentMap.shape ) {
-            case Map.Shape.Hexagon:
-                /*switch( Compass.getSextant(deltaX,deltaY) ) {
-                    case Compass.Sextant.North:
-                        return deltaY;
-                    case Compass.Sextant.NorthEast:
-                        return deltaX + deltaY;
-                    case Compass.Sextant.SouthEast:
-                        return deltaX;
-                    case Compass.Sextant.South:
-                        return -deltaY;
-                    case Compass.Sextant.SouthWest:
-                        return -(deltaX + deltaY);
-                    case Compass.Sextant.NorthWest:
-                        return -deltaX;
-                    default:
-                        return 0;
-                }*/
-                /* All the logic above can be comfortably written as below */
-                return Math.max( Math.abs(deltaX), Math.abs(deltaY), Math.abs(deltaX+deltaY) );
-            default: /*Map.Shape.Rhombus*/
-                if ( Math.abs(deltaX+deltaY) >= this.parentMap.length ) {
-                    /* In this case, that cell is in the North-East or in the South-West sextant; we need to apply a special logic by exploring the depth of the top-right triangle of cells */
-                    return this.parentMap.length - 1 + Compass.exploreDepth( Math.abs(deltaX), Math.abs(deltaY), this.parentMap.length - 1, this.parentMap.length );
-                } else {
-                    /* In this case, just calculate the distance as if we were on an hexagon */
-                    return Math.max( Math.abs(deltaX), Math.abs(deltaY), Math.abs(deltaX+deltaY) );
-                }
-        }
-        /*return Math.ceil( Math.sqrt(deltaX*deltaX + deltaY*deltaY + deltaX*deltaY) );*/ // This number grows too quick for big deltas
+        return getDistance( this.x, this.y, that.x, that.y, this.parentMap.length, this.parentMap.shape );
     }
     getSextantOf( that ) { // Returns the sextant of the given cell in respect to this cell //
         console.assert( that && Number.isInteger(that.x) && Number.isInteger(that.y), "Null argument found on method", this, that );
@@ -98,12 +47,36 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
         console.assert( unit, "Null argument found on method", this, unit );
         console.assert( unit.currentCell === this, "The unit is not currently placed on this cell", this, unit );
         this.currentUnit = unit;
-        this.visitingPlayers[ unit.currentPlayer.id ] = true;
     }
     removeCurrentUnit() { // Removes the unit from this cell //
         this.currentUnit = null;
     }
-    getAdjacentCells() { // Gets an ordered array containing all the adjacent cells, excluding holes. The order is clockwise and is starting from the North sextant //
+    getVisibleCells() { // Gets an array containing all the cells that can be seen from this cell: they are up to two steps away, and holes block the view //
+        if ( !this.#visibleCells ) this.#lookAround();
+        return this.#visibleCells;
+    }
+    getVisibleHoles() { // Gets an array containing all the holes that can be seen from this cell: they are up to two steps away, but not behind another hole //
+        if ( !this.#visibleHoles ) this.#lookAround();
+        return this.#visibleHoles;
+    }
+    #lookAround() { // Finds all the cells and all the holes that can be seen from this cell //
+        /* This is calculated once only, so the holes of the map must not change after the start of the game */
+        let visibleCells = new Set();
+        let visibleHoles = new Set();
+        this.getAdjacentCells().forEach( function( adjacentCell ) {
+            if ( adjacentCell.isHole ) {
+                visibleHoles.add( adjacentCell );
+            } else {
+                visibleCells.add( adjacentCell );
+                adjacentCell.getAdjacentCells().forEach( function( otherAdjacentCell ) {
+                    ( otherAdjacentCell.isHole ? visibleHoles : visibleCells ).add( otherAdjacentCell );
+                } );
+            }
+        } );
+        this.#visibleCells = [ ...visibleCells ];
+        this.#visibleHoles = [ ...visibleHoles ];
+    }
+    getAdjacentCells() { // Gets an ordered array containing all the adjacent cells, including holes. The order is clockwise and is starting from the North sextant //
         if ( !this.#adjacentCells ) {
             this.#adjacentCells = this.getCellsWithDistance( 1 );
         }
@@ -155,134 +128,26 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     }
 }
 
-class Compass { // The direction from the center of the map to some given point //
-    // STATIC PROPERTIES //
-    static Sextant = Object.freeze({ // Represents a sixth of the map //
-        "North":     "North",     /* northern sextant */
-        "NorthEast": "NorthEast", /* north-eastern sextant */
-        "SouthEast": "SouthEast", /* south-eastern sextant */
-        "South":     "South",     /* southern sextant */
-        "SouthWest": "SouthWest", /* south-western sextant */
-        "NorthWest": "NorthWest"  /* north-western sextant */
-    });
-    static orderedSextants = [ /* The default order is clockwise, so to minimize the number of turns when selecting the minimal path to some target cell */
-        Compass.Sextant.North,
-        Compass.Sextant.NorthEast,
-        Compass.Sextant.SouthEast,
-        Compass.Sextant.South,
-        Compass.Sextant.SouthWest,
-        Compass.Sextant.NorthWest
-    ];
-
-    // FUNCTIONS //
-    static getSextant( x, y ) { // Gets the sextant in which the given coordinates are resting, in respect to the center of the map //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on function", x, y );
-        if ( x <= 0 && y > 0 && x+y > 0 ) { // NORTH SEXTANT
-            return Compass.Sextant.North;
-        } else if ( x > 0 && y >= 0 ) { // NORTH-EAST SEXTANT
-            return Compass.Sextant.NorthEast;
-        } else if ( x > 0 && y < 0 && x+y >= 0 ) { // SOUTH-EAST SEXTANT
-            return Compass.Sextant.SouthEast;
-        } else if ( x >= 0 && y < 0 && x+y < 0 ) { // SOUTH SEXTANT
-            return Compass.Sextant.South;
-        } else if ( x < 0 && y <= 0 ) { // SOUTH-WEST SEXTANT
-            return Compass.Sextant.SouthWest;
-        } else if ( x < 0 && y > 0 && x+y <= 0 ) { // NORTH-WEST SEXTANT
-            return Compass.Sextant.NorthWest;
-        } else {
-            return null; /* This happens only at the center of the map */
-        }
-    }
-    static getTurnsNumber( fromSextant, toSextant ) { // Gets the number of turns required to get from the first sextant to the second sextant, while following the default turn order //
-        console.assert( fromSextant && toSextant, "Null arguments found on function", fromSextant, toSextant );
-        let fromIndex = Compass.orderedSextants.indexOf( fromSextant );
-        let   toIndex = Compass.orderedSextants.indexOf(   toSextant );
-        let turnsNumber = toIndex - fromIndex;
-        return turnsNumber >= 0 ? turnsNumber : turnsNumber + 6;
-    } 
-    static exploreDepth( x, y, max, maxSum ) { // This is used to explore the depth of a triangular disposition of cells; specifically, the triangular disposition of the top-right triangle on the North-East sextant //
-        if ( x === max || y === max || x+y === maxSum ) {
-            return 1;
-        } else {
-            return 1 + Cell.exploreDepth( x, y, max-1, maxSum+1 );
-        }
-    }
-    static rotateByOneSextantAntiClockwise( x, y ) { // Rotates the coordinates by one sextant in anti-clockwise order //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null arguments found on function", x, y );
-        return [ -y, x+y ];
-    }
-    static rotateByOneSextantClockwise( x, y ) { // Rotates the coordinates by one sextant in clockwise order //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null arguments found on function", x, y );
-        return [ x+y, -x ];
-    }
-    static rotateByMultipleSextants( x, y, turnsNumber ) { // Rotates the coordinates by multiple sextants in clockwise order //
-        console.assert( Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(turnsNumber), "Null arguments found on function", x, y );
-        switch( turnsNumber % 6 ) {
-            case  5:
-            case -1:
-                return [ -y, x+y ];
-            case  4:
-            case -2:
-                return [ -x-y, x ];
-            case  3:
-            case -3:
-                return [ -x, -y ];
-            case  2:
-            case -4:
-                return [ y, -x-y ];
-            case  1:
-            case -5:
-                return [ x+y, -x];
-            default: /* case 0: */
-                return [ x, y ];
-        }
-    }
-}
-
 class Map { // A map is composed by cells in a tabular grid, forming rows and columns. The cells are tiling the map. Some cells are "canonical", while the rest are repetitions of the cells
     // INSTANCE PROPERTIES //
     length; // length of this map
     shape;  // shape of this map
     degreesOfFreedom; // max degrees of freedom of the units on this map
-    //hasOpenBorders = true; // true if (and only if) this map has "virtual" borders that teletransports the units on the opposite cell when passed
     diameter;   // diameter of the part of the map that contains the cells and their borders
     totalCells; // total cells present in this map
     defaultUnitCount; // default number of units that can be contained in this map
     cells = {}; // map from cell ID to cell; contains all the cells in the map
 
     // STATIC PROPERTIES //
-    static Shape = Object.freeze({
-        "Hexagon": "Hexagon", /* this map is shaped as an hexagon */
-        "Rhombus": "Rhombus", /* this map is shaped as a rhombus */
-        "Square":  "Square"   /* this map is shaped as a square */ //TODO remove this
-    });
-    static DegreesOfFreedom = Object.freeze({
-        "Three": "triangular", /* this map can be tiled by regular triangles. Note that 6 regular triangles form an hexagon */
-        "Four":  "tetragonal", /* this map can be tiled by rhombilles. Note that 3 rhombilles form an hexagon */
-        "Five":  "pentagonal", /* this map can be tiled by pentagons. This is a tiling of type 5, group p6, orbifold signature 632, with a 6-tile primitive unit. Note that 6 pentagons form 7 regular hexagons in a "flower" shape */
-        "Six":   "hexagonal"   /* this map can be tiled by regular hexagons */
-    });
+    static Shape = MapShape; // shapes of the maps. They are shared with the client: see utils.js
+    static DegreesOfFreedom = MapDegreesOfFreedom; // degrees of freedom of the maps. They are shared with the client: see utils.js
 
     // FUNCTIONS //
-    static mathMod( x, y, z = 0 ) { // Calculates "result = x mod(y) + z" where z <= result < z+y //
-        console.assert( Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(z), "Null argument found on method", x, y, z );
-        let remainder = (x-z) % y;
-        let result = ( remainder < 0 ) ? remainder + y + z : remainder + z;
-        return result;
+    static mathMod( x, y, z ) { // Calculates "result = x mod(y) + z" where z <= result < z+y //
+        return mathMod( x, y, z );
     }
     static isHole( x, y, degreesOfFreedom ) { // Returns true if (and only if) the absolute coordinates lie on a hole //
-        console.assert( Number.isInteger(x) && Number.isInteger(y) && degreesOfFreedom, "Null argument found on method", x, y, degreesOfFreedom );
-        switch( degreesOfFreedom ) {
-            case Map.DegreesOfFreedom.Three: // Acceptable length for rhombus: 2*length-1 mod(3)=0, aka length mod(3)=2; for hexagon: never
-                return (Map.mathMod(x,3)===0 && Map.mathMod(y,3)===0) || (Map.mathMod(x,3)===1 && Map.mathMod(y,3)===1) || (Map.mathMod(x,3)===2 && Map.mathMod(y,3)===2);
-            case Map.DegreesOfFreedom.Four: // Acceptable length for rhombus: 2*length-1 mod(2)=0, aka never; for hexagon: never
-                return (Map.mathMod(x,2)===0 && Map.mathMod(y,2)===0);
-            case Map.DegreesOfFreedom.Five: // Acceptable length for rhombus: 2*length-1 mod(7)=0, aka length mod(7)=4; for hexagon: length mod(7)=2
-                return (Map.mathMod(x,7)===0 && Map.mathMod(y,7)===0) || (Map.mathMod(x,7)===1 && Map.mathMod(y,7)===4) || (Map.mathMod(x,7)===2 && Map.mathMod(y,7)===1) ||
-                (Map.mathMod(x,7)===3 && Map.mathMod(y,7)===5) || (Map.mathMod(x,7)===4 && Map.mathMod(y,7)===2) || (Map.mathMod(x,7)===5 && Map.mathMod(y,7)===6) || (Map.mathMod(x,7)===6 && Map.mathMod(y,7)===3);
-            default:
-                return false;
-        }
+        return isHole( x, y, degreesOfFreedom );
     }
 
     // CONSTRUCTOR //
@@ -328,59 +193,16 @@ class Map { // A map is composed by cells in a tabular grid, forming rows and co
                 this.getCell( x, y );
             }
         }
+
+        // No player can start the game from a hole //
+        this.getStartingCells().forEach( function( cell ) {
+            cell.isHole = false;
+        } );
     }
 
     // METHODS //
     getCanonicalCoords( x, y ) { // Gets the canonical coordinates of a cell given some absolute coordinates //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Map.Shape.Hexagon:
-                // If the cell is not canonically internal to the hexagon, we need to translate it on the other side of the hexagon //
-                if ( !this.isValidCanonicalPosition(x,y) ) {
-                    // Translate the coordinates based on the current sextant //
-                    switch( Compass.getSextant(x,y) ) {
-                        case Compass.Sextant.North:
-                            x = x + this.length - 1;
-                            y = y - this.diameter;
-                            break;
-                        case Compass.Sextant.NorthEast:
-                            x = x - this.length;
-                            y = y - this.length + 1;
-                            break;
-                        case Compass.Sextant.SouthEast:
-                            x = x - this.diameter;
-                            y = y + this.length;
-                            break;
-                        case Compass.Sextant.South:
-                            x = x - this.length + 1;
-                            y = y + this.diameter;
-                            break;
-                        case Compass.Sextant.SouthWest:
-                            x = x + this.length;
-                            y = y + this.length - 1;
-                            break;
-                        case Compass.Sextant.NorthWest:
-                            x = x + this.diameter;
-                            y = y - this.length;
-                            break;
-                        default:
-                            // In this case, the coordinates must be the center of the map //
-                            console.assert( x === 0 && y === 0, "Wrong coordinates", x, y );
-                            break;
-                    }
-                    return this.getCanonicalCoords( x, y );
-                }
-                break;
-            default: /*Map.Shape.Rhombus:*/
-                // Calculate the MOD of the coordinates //
-                x = Map.mathMod( x, this.diameter, -(this.length - 1) );
-                y = Map.mathMod( y, this.diameter, -(this.length - 1) );
-                break;
-        }
-
-        // Return the resulting coordinates //
-        return [ x, y ];
+        return getCanonicalCoords( x, y, this.length, this.shape );
     }
     getCell( x, y ) { // Gets the cell having the given absolute coordinates //
         console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
@@ -405,37 +227,32 @@ class Map { // A map is composed by cells in a tabular grid, forming rows and co
         // Return the cell //
         return cell;
     }
-    getRandomCell() { // Gets a random cell (holes excluded) in the map //
+    getRandomCell( rng ) { // Gets a random cell (holes excluded) in the map //
+        console.assert( rng, "Null argument found on method", this, rng );
         let isSearching = true;
         let randomCell;
         while ( isSearching ) {
-            let random_x = Math.floor( Math.random()*this.diameter );
-            let random_y = Math.floor( Math.random()*this.diameter );
+            let random_x = Math.floor( rng.next()*this.diameter );
+            let random_y = Math.floor( rng.next()*this.diameter );
             randomCell = this.getCell( random_x, random_y );
             if ( randomCell && !randomCell.isHole ) isSearching = false;
         }
         return randomCell;
     }
-    getRandomEmptyCell() { // Gets a random empty cell (holes excluded) in the map //
+    getRandomEmptyCell( rng ) { // Gets a random empty cell (holes excluded) in the map //
+        console.assert( rng, "Null argument found on method", this, rng );
         let isSearching = true;
         let randomCell;
         while ( isSearching ) {
-            randomCell = this.getRandomCell();
+            randomCell = this.getRandomCell( rng );
             if ( !randomCell.currentUnit ) isSearching = false;
         }
         return randomCell;
     }
-    isValidCanonicalPosition( x, y ) { // Returns true if (and only if) the absolute coordinates are valid, according to the map shape //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Map.Shape.Hexagon:
-                return x > -this.length && x < this.length && y > -this.length && y < this.length && x + y > -this.length && x + y < this.length;
-            default: /*Map.Shape.Rhombus:*/
-                return x > -(this.length - 1) && x < this.length - 1 && y > -(this.length - 1) && y < this.length - 1;
-        }
+    isValidCanonicalPosition( x, y ) { // Returns true if the coordinates are canonical, that is inside the map //
+        return isValidCanonicalPosition( x, y, this.length, this.shape );
     }
-    getStartingCells() { // Gets the absolute coordinates of the starting cell of each player
+    getStartingCells() { // Gets the starting cell of each player //
         /* To set the starting positions, we must first find what is the max possible distance of a cell from the center of the map */
         let max;
         let startX;
@@ -465,26 +282,69 @@ class Map { // A map is composed by cells in a tabular grid, forming rows and co
                 ];
         }
     }
-    getStartingRotations() { // Gets the rotation corresponding to the starting North direction of each player
-        //TODO
+    getStartingRotations() { // Gets the rotation (0–5) for each player's local coordinate frame //
+        switch( this.shape ) {
+            case Map.Shape.Hexagon:
+                /* The starting cells are rotated by 120 degrees, that is two sextants */
+                return [ 0, 2, 4 ];
+            default: /*Map.Shape.Rhombus*/
+                /* The starting cells are rotated by 180 degrees, that is three sextants */
+                return [ 0, 3 ];
+        }
+    }
+    getSnowflakeSymmetryCells( x, y ) { // Gets all the cells that are symmetric to the one at the given coordinates, without repetitions //
+        console.assert( Number.isInteger(x) && Number.isInteger(y), "Invalid argument found on method", this, x, y );
+        let coords = getSnowflakeSymmetryCoords( x, y );
+        let byId = {}, out = [];
+        for ( let i = 0; i < coords.length; ++i ) {
+            let cell = this.getCell( coords[i][0], coords[i][1] );
+            if ( !byId[ cell.id ] ) {
+                byId[ cell.id ] = true;
+                out.push( cell );
+            }
+        }
+        return out;
+    }
+    areNonHoleCellsConnected() { // BFS over non-hole cells; returns true iff they form a single connected component //
+        // Find a seed cell and count non-hole cells in one pass //
+        let seed = null, totalNonHole = 0;
+        for ( let cellId in this.cells ) {
+            let cell = this.cells[ cellId ];
+            if ( !cell.isHole ) {
+                ++totalNonHole;
+                if ( !seed ) seed = cell;
+            }
+        }
+        if ( !seed ) return true; // vacuously connected
+        // BFS using getCellsWithDistance(1) — it returns all 6 neighbours regardless of cache state and regardless of hole status, which we filter here //
+        let visited = {};
+        visited[ seed.id ] = true;
+        let queue = [ seed ], head = 0, reached = 1;
+        while ( head < queue.length ) {
+            let cell = queue[ head++ ];
+            let neighbours = cell.getCellsWithDistance( 1 );
+            for ( let i = 0; i < neighbours.length; ++i ) {
+                let n = neighbours[ i ];
+                if ( !n.isHole && !visited[ n.id ] ) {
+                    visited[ n.id ] = true;
+                    queue.push( n );
+                    ++reached;
+                }
+            }
+        }
+        return reached === totalNonHole;
     }
 }
 
 class Unit { // Represents a unit in the map. Units belong to players and can move around in the map
+    /* REMARK: a unit does not remember its past. What happened during the last round is in Game.lastRound */
+
     // INSTANCE VARIABLES //
+    id; // ID of this unit: it is an emoticon, also used as its label. Automatically assigned
     parentGame; // reference to the parent game
-    parentMap;  // reference to the map of the game
     currentPlayer; // the player that is currently owning this unit
-    previousPlayer; // the last player that previosly owned this unit
     currentCell; // the cell currently occupied by this unit
-    previousCell; // the cell previously occupied by this unit
-    id; // ID of this unit. Automatically assigned
-    currentIntent; // the current intent of this unit
-    previousIntent; // this shows either the previous intent of the cell or the inherited intent after a unit conversion
-    intentHistory = []; // the history of intents of this unit
-    convertedByIntent; // the last intent whose outcome was to convert this unit to the current player
-    #selectableCellsMap; // the temporary map from the ID of a cell to some cell. It encloses all the cells that are currently selectable by this unit
-    #visibleCellsMap; // the temporary map from the ID of a cell to some cell. It encloses all the cells that are currently visible by this unit //TODO this is also a property of the position
+    currentIntent; // the current intent of this unit, or null if it has been processed already
 
     // CONSTRUCTOR //
     constructor( game, player, cell ) {
@@ -492,11 +352,10 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         console.assert( !cell.currentUnit, "The cell is occupied by a unit already", game, player, cell );
         console.assert( !cell.isHole, "The cell occupied by the unit is a hole", game, player, cell );
         this.parentGame = game;
-        this.parentMap = game.map;
         this.currentPlayer = player;
         this.currentCell = cell;
         this.currentCell.setCurrentUnit( this );
-        this.id = game.getFreshRandomName();
+        this.id = game.getFreshRandomEmoji();
     }
 
     // METHODS //
@@ -509,64 +368,17 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         let intent = new Intent( this, this.currentCell );
         this.parentGame.addIntent( intent );
     }
-    setRandomIntent() { // Sets a random intent on this unit. Any previous intent on this unit for the current round is overwritten //
-        let selectableCellsMap = this.getSelectableCellsMap();
-        let selectableCellIdsArray = Object.keys( selectableCellsMap );
-        let randomIndex = Math.floor( Math.random()*selectableCellIdsArray.length );
-        let randomSelectableCellId = selectableCellIdsArray[ randomIndex ]
-        let randomSelectableCell = selectableCellsMap[ randomSelectableCellId ];
-        let intent = new Intent( this, randomSelectableCell );
-        this.parentGame.addIntent( intent );
-    }
-    getSelectableCellsMap() { // Gets the map from the ID of a cell to some cell. It encloses all the cells that are currently selectable by this unit //
-        if ( !this.#selectableCellsMap ) {
-            this.#selectableCellsMap = {};
-            let thisUnit = this;
-            this.currentCell.getAdjacentCells().forEach(
-                function( adjacentCell, index ) {
-                    if ( !adjacentCell.isHole ) {
-                        thisUnit.#selectableCellsMap[ adjacentCell.id ] = adjacentCell;
-                    }
-                }
-            );
-        }
-        return this.#selectableCellsMap;
-    }
-    getVisibleCellsMap() { // Gets the map from the ID of a cell to some cell. It encloses all the cells that are currently visible by this unit //
-        if ( !this.#visibleCellsMap ) {
-            this.#visibleCellsMap = {};
-            let thisUnit = this;
-            this.currentCell.getAdjacentCells().forEach(
-                function( adjacentCell, index ) {
-                    if ( !adjacentCell.isHole ) {
-                        thisUnit.#visibleCellsMap[ adjacentCell.id ] = adjacentCell;
-                        adjacentCell.visitingPlayers[ thisUnit.currentPlayer.id ] = true;
-                        adjacentCell.getAdjacentCells().forEach(
-                            function( otherAdjacentCell, otherIndex ) {
-                                if ( !otherAdjacentCell.isHole ) {
-                                    thisUnit.#visibleCellsMap[ otherAdjacentCell.id ] = otherAdjacentCell;
-                                    otherAdjacentCell.visitingPlayers[ thisUnit.currentPlayer.id ] = true;
-                                }
-                            }
-                        );
-                    }
-                }
-            );
-        }
-        return this.#visibleCellsMap;
-    }
-    resetVisibility() { // Resets the selectable and the visible cells. This is only necessary at the start of a new round //
-        this.#selectableCellsMap = null;
-        this.#visibleCellsMap = null;
+    getSelectableCells() { // Gets an array containing all the cells that this unit can step into //
+        return this.currentCell.getAdjacentCells().filter( function( cell ) { return !cell.isHole; } );
     }
     getClosestSelectableCell( targetCell ) { // Gets a selectable cell that is the closest to the given target cell //
         console.assert( targetCell && targetCell.id, "Null argument found on method", this, targetCell );
         let closestSelectableCell = this.currentCell;
         if ( closestSelectableCell.id !== targetCell.id) {
-            let targetSextant = this.currentCell.getSextantOf( targetCell ), selectableCellsMap = this.getSelectableCellsMap();
-            let minDistance = this.parentMap.diameter + 1, minTurnsNumber = 6;
-            for ( let selectableCellId in selectableCellsMap ) {
-                let selectableCell = selectableCellsMap[ selectableCellId ];
+            let targetSextant = this.currentCell.getSextantOf( targetCell ), selectableCells = this.getSelectableCells();
+            let minDistance = this.parentGame.map.diameter + 1, minTurnsNumber = 6;
+            for ( let i = 0; i < selectableCells.length; ++i ) {
+                let selectableCell = selectableCells[ i ];
                 let distance = targetCell.distanceFrom( selectableCell );
                 let selectableCellSextant = this.currentCell.getSextantOf( selectableCell );
                 let turnsNumber = Compass.getTurnsNumber( selectableCellSextant, targetSextant );
@@ -579,34 +391,11 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         }
         return closestSelectableCell;
     }
-    getFarthestSelectableCell( units ) { // Gets a selectable cell that is the farthest away from all the given units //
-        console.assert( units && Array.isArray( units ), "Null argument found on method", this, units );
-        let farthestSelectableCell = this.currentCell, selectableCellsMap = this.getSelectableCellsMap();
-        let maxDistance = 0, maxCloseDistance = 0;
-        for ( let selectableCellId in selectableCellsMap ) {
-            let selectableCell = selectableCellsMap[ selectableCellId ];
-            let distance = 0;
-            let closeDistance = 0;
-            units.forEach( function(unit, unitIndex) {
-                distance += unit.currentCell.distanceFrom( selectableCell );
-                if ( selectableCellsMap[unit.currentCell.id] ) {
-                    ++closeDistance;
-                }
-            } );
-            if ( maxDistance < distance || (maxDistance === distance && maxCloseDistance < closeDistance) ) {
-                maxDistance = distance;
-                maxCloseDistance = closeDistance;
-                farthestSelectableCell = selectableCell;
-            }
-        }
-        return farthestSelectableCell;
-    }
     move( cell ) { // Moves this unit to some cell //
         let nextCell = cell ? cell : this.currentIntent.step.nextCell;
         console.assert( nextCell, "Null argument found on method", this );
         console.assert( nextCell && !nextCell.currentUnit, "The cell is already occupied", this );
         this.currentCell.removeCurrentUnit();
-        this.previousCell = this.currentCell;
         this.currentCell = nextCell;
         this.currentCell.setCurrentUnit( this );
     }
@@ -615,31 +404,20 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         console.assert( unit, "Null argument found on method", this );
         console.assert( nextCell, "Unable to find the cell with the friendly unit to defend", this, unit );
         console.assert( nextCell && nextCell.currentUnit, "The cell to defend is not occupied by any unit", this, unit );
-        //console.assert( nextCell && nextCell.currentUnit && nextCell.currentUnit !== unit, "The unit that we need to defend is not present in the next cell", this );
-        //console.assert( nextCell && nextCell.currentUnit && unit.player !== this.player, "The unit that we need to defend belongs to a different player", this );
         // DO NOTHING //
     }
-    convertTo( player, oldIntent ) { // Converts this unit to the given player and assigns a given intent //
-        console.assert( player && oldIntent, "Nulll argument found on method", this, player, oldIntent );
-        //console.assert( player === this.player, "The unit to convert already belongs to the player", this, player );
+    convertTo( player, attackerIntent ) { // Converts this unit to the given player, because of the given intent of its attacker //
+        console.assert( player && attackerIntent, "Null argument found on method", this, player, attackerIntent );
         if ( !this.parentGame.cheats[Game.Cheat.Invulnerable] ) {
             if ( this.currentIntent && this.currentIntent.outcome === Intent.Outcome.Pending ) {
-                this.currentIntent.deniedBy( Intent.DenyReason.UnitConversion, oldIntent );
+                this.currentIntent.deniedBy( Intent.DenyReason.UnitConversion );
             }
-
-            // Set a new intent for the unit: such intent is inherited from the enemy unit that converted this unit //
-            let newIntent = oldIntent.clone();
-            newIntent.player = this.currentPlayer;
-            newIntent.unit = this;
-            newIntent.outcome = Intent.Outcome.Denied;
-            this.previousIntent = newIntent;
 
             // Transfer ownership of this unit from a player to the other //
             this.currentPlayer.removeUnit( this );
-            this.previousPlayer = this.currentPlayer;
             this.currentPlayer = player;
             this.currentPlayer.addUnit( this );
-            this.convertedByIntent = oldIntent;
+            attackerIntent.parentRound.conversions[ this.id ] = attackerIntent;
         }
     }
     hold() { // Makes this unit hold the current position //
@@ -647,26 +425,16 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     }
 }
 
-class Round {
+class Round { // Represents one unit of time, during which all the units act at the same time //
     // INSTANCE PROPERTIES //
     roundNumber; // number of this round
-    parentGame; // reference to the parent game
-    intents = {}; // map from intent ID to intent. It encloses all the intents that belong to this round
-    grantedIntents; // number of intents granted during this round
-    totalIntents; // number of intents assigned during this round
-    status = Round.Status.Running; // status of this round
-
-    // STATIC PROPERTIES //
-    static Status = Object.freeze({
-        "Completed": "Completed", /* this round has been completed */
-        "Running":   "Running"    /* this round is still running */
-    });
+    intents = {}; // map from unit ID to intent. It encloses all the intents that belong to this round
+    conversions = {}; // map from unit ID to the intent of its attacker. It encloses all the units converted during this round
 
     // CONSTRUCTOR //
-    constructor( roundNumber, game ) {
+    constructor( roundNumber ) {
         console.assert( Number.isInteger(roundNumber), "Null argument found on constructor", roundNumber );
         this.roundNumber = roundNumber;
-        this.parentGame = game;
     }
 
     // METHODS //
@@ -678,13 +446,13 @@ class Round {
         // Loop over each intent to populate the maps unitIdToIntent and unitIdToNextUnitId //
         for ( let intentId in this.intents ) {
             let intent = this.intents[ intentId ];
-            if ( intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.step.unit ) {
+            if ( intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) {
                 unitIdToIntent[ intent.unit.id ] = intent;
                 unitIdToNextUnitId[ intent.unit.id ] = intent.step.nextCell.currentUnit.id;
             }
         }
 
-        // Populate the maps unitIdToAllNextUnitIDs //
+        // Follow the chain of the next units, starting from each unit //
         for ( let unitId in unitIdToNextUnitId ) {
             let allNextUnitIds = [];
             let allNextIntents = [];
@@ -705,8 +473,8 @@ class Round {
 
             // In case of a loop, deny the array of intents //
             if ( isLoop ) {
-                allNextIntents.forEach( function(intent, intentIndex) {
-                    intent.deniedBy( Intent.DenyReason.CircularLoop, allNextIntents );
+                allNextIntents.forEach( function(intent) {
+                    intent.deniedBy( Intent.DenyReason.CircularLoop );
                 } );
             }
         }
@@ -743,9 +511,9 @@ class Round {
                     // Check if there is only one contestor per cell or not //
                     if ( contestors.length === 1 ) {
                         // Check if the next cell is a hole or not //
-                        if ( contestedCell.isHole /*|| !this.parentGame.map.isInternal(contestedCell.x, contestedCell.y)*/ ) {
+                        if ( contestedCell.isHole ) {
                             // In such a case, deny the intent //
-                            contestors[ 0 ].deniedBy( Intent.DenyReason.MovementHole, contestors );
+                            contestors[ 0 ].deniedBy( Intent.DenyReason.MovementHole );
                         } else {
                             // In such a case, satisfy the intent //
                             contestors[ 0 ].granted();
@@ -757,7 +525,7 @@ class Round {
                         // In such a case, deny the intents //
                         for ( let contestorIndex in contestors ) {
                             let contestor = contestors[ contestorIndex ];
-                            contestor.deniedBy( Intent.DenyReason.MovementBlock, contestors );
+                            contestor.deniedBy( Intent.DenyReason.MovementBlock );
                         }
                     }
                 }
@@ -814,11 +582,10 @@ class Round {
                             // Check if the contesting player is friendly or enemy //
                             if ( contestingPlayerId !== contestedUnit.currentPlayer.id ) {
                                 // In such a case, the attack was succeesful so satisfy the intent of the contestors but deny the intent of the contested unit //
-                                //if ( contestedUnit.currentIntent && contestedUnit.currentIntent.outcome === Intent.Outcome.Pending ) contestedUnit.currentIntent.deniedBy( Intent.DenyReason.ConversionBlock, intents );
                                 intent.granted();
                             } else {
                                 // In such a case, the defense was useless and the friendly units blocked themselves so deny the intent //
-                                intent.deniedBy( Intent.DenyReason.MovementBlock, intents );
+                                intent.deniedBy( Intent.DenyReason.MovementBlock );
                             }
 
                             // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
@@ -857,7 +624,7 @@ class Round {
                                 // In such a case, the attack was unsuccessful so deny the intents //
                                 for ( let intentIndex in uncontestedIntents ) {
                                     let intent = uncontestedIntents[ intentIndex ];
-                                    intent.deniedBy( Intent.DenyReason.ConversionBlock, playerIdToUncontestedIntents );
+                                    intent.deniedBy( Intent.DenyReason.ConversionBlock );
                                 }
                             } else {
                                 // In such a case, the defense was successful so grant the intents //
@@ -903,28 +670,20 @@ class Round {
         // Satisfy the intents of holding //
         this.satisfyHoldIntents();
 
-        // Calculate all intent stats //
-        this.totalIntents = 0;
-        this.grantedIntents = 0;
+        // Check that nothing was left behind //
         for ( let intentId in this.intents ) {
             let intent = this.intents[ intentId ];
-            ++this.totalIntents;
-            if ( intent.outcome === Intent.Outcome.Granted ) {
-                ++this.grantedIntents;
-            } else if ( intent.outcome === Intent.Outcome.Pending ) {
+            if ( intent.outcome === Intent.Outcome.Pending ) {
                 console.assert( false, "Some intent was not satisfied during this round", intent);
-                intent.deniedBy( Intent.DenyReason.UnforeseenConsequences, intent );
+                intent.deniedBy( Intent.DenyReason.UnforeseenConsequences );
             }
         }
-
-        // Finally, complete this round //
-        this.status = Round.Status.Completed;
     }
 }
 
-class Rule { // A rule represents one criteria and one action on a given intent. If the criteria is met, its action is executed. If an action is executed, the state of the game is changed
-    //  Each round must evaluate all the rules on all its intents, based on a strategy called "of minimal conflict" //
-    //TODO evaulate rules on each round
+class Rule { // A rule represents one criteria and one action on a given intent. If the criteria is met, its action is executed. If an action is executed, the state of the game is changed //
+    /* REMARK: this class is not used yet, because the rules are still part of Round.completeRound(). It is meant for experimenting with different sets of rules.
+    Each round must evaluate all the rules on all its intents, based on a strategy called "of minimal conflict" */
 
     // STATIC PROPERTIES //
     static Evaluation = Object.freeze({
@@ -940,7 +699,8 @@ class Rule { // A rule represents one criteria and one action on a given intent.
     ];
 
     // FUNCTIONS //
-    static evaluateStepOnHole( intent ) {
+    static evaluateStepOnHole( intent ) { // The unit does not move, if its next cell is a hole //
+        console.assert( intent, "Null argument found on function", intent );
         // CRITERIA //
         if ( intent.step.nextCell.isHole ) {
             // ACTION //
@@ -950,23 +710,25 @@ class Rule { // A rule represents one criteria and one action on a given intent.
             return false;
         }
     }
-    static evaluateStepOnEmpty( intent ) {
+    static evaluateStepOnEmpty( intent ) { // The unit moves, if its next cell is empty //
+        console.assert( intent, "Null argument found on function", intent );
         // CRITERIA //
         if ( !intent.step.nextCell.currentUnit ) {
             // ACTION //
             // MOVE //
-            intent.step.unit.move( intent.step.nextCell );
+            intent.unit.move( intent.step.nextCell );
             return true;
         } else {
             return false;
         }
     }
-    static evaluateStepOnUnit( intent ) {
+    static evaluateStepOnUnit( intent ) { // The unit converts another one, if its next cell is occupied //
+        console.assert( intent, "Null argument found on function", intent );
         // CRITERIA //
         if ( intent.step.nextCell.currentUnit ) {
             // ACTION //
             // CONVERT //
-            intent.step.nextCell.currentUnit.convertTo( intent.step.player, intent );
+            intent.step.nextCell.currentUnit.convertTo( intent.unit.currentPlayer, intent );
             return true;
         } else {
             return false;
@@ -974,20 +736,10 @@ class Rule { // A rule represents one criteria and one action on a given intent.
     }
 }
 
-class Command { // A step represents an action selected by a player on some unit
-    //TODO
-}
-
 class Step { // A step represents a type of command that allows units to move around their current position
     // INSTANCE PROPERTIES //
-    unit; // the unit attempting to execute this step
-    player; // the player executing this step
-    currentCell; // the cell this unit is currently occupying
     nextCell; // the cell this unit will attempt to step into at the next round
-    direction = Step.Direction.North; // direction this step is pointing to
-    incrementCoordX; // increment in the coordinate X so to move to the next cell
-    incrementCoordY; // increment in the coordinate Y so to move to the next cell
-    reaction; // the outcome of this step
+    direction; // direction this step is pointing to
 
     // STATIC PROPERTIES //
     static Direction = Object.freeze({
@@ -995,251 +747,235 @@ class Step { // A step represents a type of command that allows units to move ar
         "NorthEast": "north-east", /* north-east direction */
         "East":      "east",       /* east direction */
         "SouthEast": "south-east", /* south-east direction */
-        "South":     "south",      /* south direction. Only used when there is an internal issue so the algorithm is not able to find an appropriate direction */
+        "South":     "south",      /* south direction. RESERVED: no step can point to it, because the cells have no neighbour there */
         "SouthWest": "south-west", /* south-west direction */
         "West":      "west",       /* west direction */
         "NorthWest": "north-west"  /* north-west direction */
     });
-    static Reaction = Object.freeze({
-        "CircularLoopDenied":  "CircularLoopDenied",
-        "MovementHoleDenied":  "MovementHoleDenied",
-        "MovementBlockDenied": "MovementBlockDenied",
-        "MovementGranted":     "MovementGranted",
-        "ConversionGranted":   "ConversionGranted",
-        "ConversionDenied":    "ConversionDenied",
-        "HoldGranted":         "HoldGranted"
+    static SextantToDirection = Object.freeze({
+        /* The sextants are named after the points of the compass, while the directions are named after the look of the board */
+        [ Compass.Sextant.North ]:     Step.Direction.NorthEast,
+        [ Compass.Sextant.NorthEast ]: Step.Direction.East,
+        [ Compass.Sextant.SouthEast ]: Step.Direction.SouthEast,
+        [ Compass.Sextant.South ]:     Step.Direction.SouthWest,
+        [ Compass.Sextant.SouthWest ]: Step.Direction.West,
+        [ Compass.Sextant.NorthWest ]: Step.Direction.NorthWest
     });
 
     // CONSTRUCTOR //
-    constructor( unit, nextCell ) {
-        this.unit = unit;
-        this.player = unit.currentPlayer;
-        this.currentCell = unit.currentCell;
+    constructor( currentCell, nextCell ) {
+        console.assert( currentCell && nextCell, "Null argument found on constructor", currentCell, nextCell );
         this.nextCell = nextCell;
-        this.setDirection();
-    }
-
-    // METHODS //
-    setDirection() {
-        switch( this.currentCell.getSextantOf(this.nextCell) ) {
-            case Compass.Sextant.North:
-                this.incrementCoordX = 0;
-                this.incrementCoordY = 1;
-                this.direction = Step.Direction.NorthEast;
-                break;
-            case Compass.Sextant.NorthEast:
-                this.incrementCoordX = 1;
-                this.incrementCoordY = 0;
-                this.direction = Step.Direction.East;
-                break;
-            case Compass.Sextant.SouthEast:
-                this.incrementCoordX =  1;
-                this.incrementCoordY = -1;
-                this.direction = Step.Direction.SouthEast;
-                break;
-            case Compass.Sextant.South:
-                this.incrementCoordX =  0;
-                this.incrementCoordY = -1;
-                this.direction = Step.Direction.SouthWest;
-                break;
-            case Compass.Sextant.SouthWest:
-                this.incrementCoordX = -1;
-                this.incrementCoordY =  0;
-                this.direction = Step.Direction.West;
-                break;
-            case Compass.Sextant.NorthWest:
-                this.incrementCoordX = -1;
-                this.incrementCoordY =  1;
-                this.direction = Step.Direction.NorthWest;
-                break;
-            default:
-                this.incrementCoordX = 0;
-                this.incrementCoordY = 0;
-                this.direction = ( this.currentCell.id === this.nextCell.id ) ? Step.Direction.North : Step.Direction.South;
-                break;
-        }
-    }
-    rotateClockWise() { // Rotates this step in clockwise order //
-        let nextCellIndex = -1;
-        let that = this;
-        this.currentCell.getAdjacentCells().forEach(
-            function( adjacentCell, index ) {
-                if ( adjacentCell === that.nextCell ) {
-                    nextCellIndex = index;
-                }
-            }
-        );
-        ++nextCellIndex;
-        if ( nextCellIndex === this.currentCell.getAdjacentCells().length ) nextCellIndex = 0;
-        this.nextCell = this.currentCell.getAdjacentCells()[ nextCellIndex ];
-        this.setDirection();
-    }
-    rotateAnticlockWise() { // Rotates this step in anti-clockwise order //
-        let nextCellIndex = this.currentCell.getAdjacentCells().length;
-        let that = this;
-        this.currentCell.getAdjacentCells().forEach(
-            function( adjacentCell, index ) {
-                if ( adjacentCell === that.nextCell ) {
-                    nextCellIndex = index;
-                }
-            }
-        );
-        --nextCellIndex;
-        if ( nextCellIndex === -1 ) nextCellIndex = this.currentCell.getAdjacentCells().length - 1;
-        this.nextCell = this.currentCell.getAdjacentCells()[ nextCellIndex ];
-        this.setDirection();
+        this.direction = ( currentCell === nextCell ) ? Step.Direction.North : Step.SextantToDirection[ currentCell.getSextantOf( nextCell ) ];
     }
 }
 
-class Game {
+class Intent { // An intent represents an objective that the player assigned to some unit
+    // INSTANCE PROPERTIES //
+    id; // ID of the unit. Generated automatically when this intent is included in some round
+    parentRound; // reference to the parent round of this intent
+    unit; // the unit this intent is for
+    currentCell; // the cell occupied by the unit before the round
+    step; // the step fulfilling this intent on the next round
+    action; // action intended by this intent
+    outcome = Intent.Outcome.Pending; // final outcome of this intent
+    denyReason; // the reason why this intent was denied
+
+    // STATIC PROPERTIES //
+    static Outcome = Object.freeze({
+        "Granted": "Granted", /* this intent was granted */
+        "Denied":  "Denied",  /* this intent was denied */
+        "Pending": "Pending"  /* this intent is pending action */
+    });
+    static DenyReason = Object.freeze({
+        "CircularLoop":           "CircularLoop",          /* this intent comes back in some loop of intents */
+        "UnitConversion":         "UnitConversion",        /* this intent is denied due to its unit being converted */
+        "MovementBlock":          "MovementBlock",         /* this intent of movement is blocked by some other unit */
+        "MovementHole":           "MovementHole",          /* this intent of movement is blocked by a hole in the board */
+        "ConversionBlock":        "ConversionBlock",       /* this intent of conversion is deflected by some other unit */
+        "UnforeseenConsequences": "UnforeseenConsequences" /* this intent was denied due to unforeseen consequences */
+    });
+    static Action = Object.freeze({
+        "Hold":    "Hold",    /* this intent is about holding position */
+        "Move":    "Move",    /* this intent is about moving to another position */
+        "Chase":   "Chase",   /* this intent is about chasing and capturing an enemy unit */
+        "Escort":  "Escort",  /* this intent is about escorting and defending a friendly unit */
+        "March":   "March"    /* this intent is about marching in a specified direction */
+        /*"Harvest": "Harvest", /* this intent is about harvesting resources from the map */
+        /*"Group":   "Group",   /* this intent is about regrouping in some position of the map */
+        /*"Scout":   "Scout",   /* this intent is about scouting new regions of the map */
+        /*"Align":   "Align",   /* this intent is about forming a trasversal line on the map */
+        /*"Swarm":   "Swarm",   /* this intent is about forming a swarm circling around an area of the map */
+        /*"Patrol":  "Patrol",  /* this intent is about patrolling an area of the map */
+    });
+
+    // CONSTRUCTOR //
+    constructor( unit, targetCell, isMarching = false ) {
+        console.assert( unit && targetCell, "Null argument found on constructor", unit, targetCell );
+        this.unit = unit;
+        this.currentCell = unit.currentCell;
+        this.step = new Step( unit.currentCell, unit.getClosestSelectableCell( targetCell ) );
+
+        // Find the action. A player does not know who is in a cell out of sight //
+        let player = unit.currentPlayer;
+        let targetUnit = player.canSee( targetCell ) ? targetCell.currentUnit : null;
+        if ( targetUnit === unit ) {
+            this.action = Intent.Action.Hold;
+        } else if ( isMarching ) {
+            this.action = Intent.Action.March;
+        } else if ( !targetUnit ) {
+            this.action = Intent.Action.Move;
+        } else {
+            this.action = ( targetUnit.currentPlayer === player ) ? Intent.Action.Escort : Intent.Action.Chase;
+        }
+    }
+
+    // METHODS //
+    deniedBy( denyReason ) { // Denies the current intent and explains the reason why //
+        console.assert( denyReason, "Null argument found on method", this, denyReason );
+        if ( this.outcome === Intent.Outcome.Pending ) {
+            this.outcome = Intent.Outcome.Denied;
+            this.denyReason = denyReason;
+            this.unit.currentIntent = null;
+        }
+    }
+    granted() { // Grants the current intent //
+        console.assert( this.outcome === Intent.Outcome.Pending, "This intent has already been processed", this );
+        let nextUnit = this.step.nextCell.currentUnit;
+        if ( !nextUnit ) {
+            this.unit.move();
+        } else if ( nextUnit === this.unit ) {
+            this.unit.hold();
+        } else if ( nextUnit.currentPlayer === this.unit.currentPlayer ) {
+            this.unit.defend( nextUnit );
+        } else {
+            nextUnit.convertTo( this.unit.currentPlayer, this );
+        }
+        this.outcome = Intent.Outcome.Granted;
+        this.unit.currentIntent = null;
+    }
+}
+
+class Gamer { // A gamer represents one participant of the game. Different gamers may behave differently or have different roles in respect to the game
+    // INSTANCE PROPERTIES //
+    id;   // ID of this gamer. Automatically assigned
+    name; // name chosen by this gamer
+    type; // type of this gamer
+    faction; // faction of this gamer, as seen by the first player. Assigned by Game.addNewPlayer. The server swaps it so that each client always sees itself as Faction.Self
+    originX = 0;  // X coordinate of this gamer's origin, that is its starting cell (for local coordinate translation)
+    originY = 0;  // Y coordinate of this gamer's origin, that is its starting cell (for local coordinate translation)
+    rotation = 0; // number of sextant rotations (0–5) for this gamer's local coordinate frame
+    isMirrored = false; // true if this gamer's local coordinate frame is mirrored
+    units = {}; // map from unit ID to unit. It encloses all the units that belong to this gamer
+    status = Gamer.Status.Playing; // current status of this gamer
+
+    // STATIC PROPERTIES //
+    static counter = 0; // simple counter
+    static Type = Object.freeze({
+        /* The computer players are controlled by the class Bot in bots.js, except for the passive ones */
+        "Passive":    "Passive",    /* computer player with no reaction, positioned at regular intervals */
+        "Fugitive":   "Fugitive",   /* computer player that flees away as soon an enemy becomes visible, then keeps getting far */
+        "Solitary":   "Solitary",   /* computer player that runs out-of-sight as soon as an enemy becomes visible, but stays still otherwise */
+        "Retiring":   "Retiring",   /* computer player that steps back as soon as an enemy gets closeby, but stays still otherwise */
+        "Defensive":  "Defensive",  /* computer player that attacks as soon as an enemy gets closeby, but stays still otherwise */
+        "Aggressive": "Aggressive", /* computer player that attacks as soon as an enemy becomes visible, but stays still otherwise */
+        "Hunter":     "Hunter",     /* computer player that attacks as soon as an enemy becomes visible, then walks randomly until a new prey is found */
+        "Marching":   "Marching",   /* computer player that marches in a random direction */
+        "Drunkard":   "Drunkard",   /* computer player that walks randomly */
+        "Trained":    "Trained",    /* computer player that does what a neural network has learnt */
+        /* The remote players connect to the server */
+        "Human":      "Human",      /* player controlled by a human */
+        "External":   "External"    /* player controlled by some other program, such as a trained AI */
+    });
+    static Status = Object.freeze({
+        "Playing":    "Playing",   /* this gamer is still playing */
+        "Defeated":   "Defeated",  /* this gamer has been defeated */
+        "Victorious": "Victorious" /* this gamer is victorious */
+    });
+
+    // CONSTRUCTOR //
+    constructor( name, type = Gamer.Type.Human ) {
+        this.id = "p" + (++Gamer.counter);
+        this.name = name ? name : "Player Number " + this.id;
+        this.type = type;
+        this.faction = Faction.Neutral; // default; overwritten by Game.addNewPlayer if this gamer is competing
+    }
+
+    // FUNCTIONS //
+    static isRemoteType( type ) { // Checks if the players of some type connect to the server, instead of being part of it //
+        return type === Gamer.Type.Human || type === Gamer.Type.External;
+    }
+
+    // METHODS //
+    getTotalUnits() { // Gets the total number of units currently owned by this gamer //
+        return Object.keys( this.units ).length;
+    }
+    addUnit( unit ) { // Adds a unit to the gamer //
+        console.assert( unit, "Null argument found on method", this, unit );
+        this.units[ unit.id ] = unit;
+    }
+    removeUnit( unit ) { // Removes a unit from the gamer //
+        console.assert( unit, "Null argument found on method", this, unit );
+        delete this.units[ unit.id ];
+    }
+    getVisibleCellsMap() { // Gets a map from the ID of a cell to the cell. It encloses all the cells that are currently visible by this gamer //
+        let visibleCellsMap = {};
+        for ( let unitId in this.units ) {
+            this.units[ unitId ].currentCell.getVisibleCells().forEach( function( cell ) {
+                visibleCellsMap[ cell.id ] = cell;
+            } );
+        }
+        return visibleCellsMap;
+    }
+    getVisibleHolesMap() { // Gets a map from the ID of a cell to the cell. It encloses all the holes that are currently visible by this gamer //
+        let visibleHolesMap = {};
+        for ( let unitId in this.units ) {
+            this.units[ unitId ].currentCell.getVisibleHoles().forEach( function( hole ) {
+                visibleHolesMap[ hole.id ] = hole;
+            } );
+        }
+        return visibleHolesMap;
+    }
+    canSee( cell ) { // Checks if the given cell is currently visible by this gamer //
+        console.assert( cell, "Null argument found on method", this, cell );
+        /* Visibility is mutual: if a unit can see this cell, then the unit can also be seen from this cell */
+        let thisGamer = this;
+        return !cell.isHole && cell.getVisibleCells().some( function( visibleCell ) {
+            return visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer === thisGamer;
+        } );
+    }
+    explore() { // Marks all the cells and all the holes that are currently visible by this gamer //
+        let exploredCells = { ...this.getVisibleCellsMap(), ...this.getVisibleHolesMap() };
+        for ( let cellId in exploredCells ) {
+            exploredCells[ cellId ].visitingPlayers[ this.id ] = true;
+        }
+    }
+    setHoldIntents() { // Puts all the units of this gamer on hold //
+        for ( let unitId in this.units ) {
+            this.units[ unitId ].setHoldIntent();
+        }
+    }
+}
+
+class Game { // Represents one game: its map, its players, and all the units //
     // INSTANCE PROPERTIES //
     id; // ID of this game. Automatically assigned
     players = {}; // map from player ID to player
     map; // the playable map of this game
     resourcePattern; // the pattern used to fill the main passive player - aka, the resource - on the map
     #currentRound; // current round of this game. Rounds are used as the unit of measure of time
-    #previousRound; // the previous round of this game
+    lastRound; // the last round that was completed, together with all its intents
     status = Game.Status.Active; // status of this game
-    roundHistory = []; // history of all the rounds of this game, excluding the current one
     units = {}; // map from unit ID to unit, for all the units present in this game
     cheats = {}; // map from cheat code to boolean
     roundCounter = 0; // number of rounds elapsed
-    names = [
-        "Abe",
-        "Ace",
-        "Adi",
-        "Ala",
-        "Alf",
-        "Anu",
-        "Ari",
-        "Ark",
-        "Aro",
-        "Art",
-        "Asa",
-        "Ash",
-        "Ata",
-        "Avi",
-        "Axl",
-        "Aya",
-        "Bee",
-        "Ben",
-        "Bif",
-        "Bil",
-        "Bix",
-        "Bob",
-        "Bry",
-        "Bud",
-        "Buz",
-        "Cam",
-        "Chi",
-        "Coy",
-        "Dan",
-        "Dax",
-        "Del",
-        "Des",
-        "Dev",
-        "Dom",
-        "Don",
-        "Dre",
-        "Dru",
-        "Dud",
-        "Ean",
-        "Ebb",
-        "Efe",
-        "Ege",
-        "Eko",
-        "Eli",
-        "Eza",
-        "Fil",
-        "Fox",
-        "Gar",
-        "Geo",
-        "Gig",
-        "Gil",
-        "Gin",
-        "Gus",
-        "Guy",
-        "Han",
-        "Huy",
-        "Ian",
-        "Idi",
-        "Ido",
-        "Ike",
-        "Jai",
-        "Jan",
-        "Jax",
-        "Jay",
-        "Jeb",
-        "Jed",
-        "Jed",
-        "Jem",
-        "Joe",
-        "Kai",
-        "Ken",
-        "Keo",
-        "Kip",
-        "Kit",
-        "Koa",
-        "Lad",
-        "Lal",
-        "Lee",
-        "Len",
-        "Leo",
-        "Lex",
-        "Lyn",
-        "Max",
-        "Neo",
-        "Nic",
-        "Nox",
-        "Nye",
-        "Oak",
-        "Ode",
-        "Oli",
-        "Pat",
-        "Pax",
-        "Paz",
-        "Pio",
-        "Raj",
-        "Ras",
-        "Rex",
-        "Rey",
-        "Rob",
-        "Roy",
-        "Rue",
-        "Rui",
-        "Ryu",
-        "Sam",
-        "Sid",
-        "Sky",
-        "Stu",
-        "Taj",
-        "Tan",
-        "Tim",
-        "Tom",
-        "Vic",
-        "Wes",
-        "Wil",
-        "Wyn",
-        "Yen",
-        "Yug",
-        "Zac",
-        "Zai",
-        "Zan",
-        "Zay",
-        "Zeb",
-        "Zed",
-        "Zef",
-        "Zek",
-        "Zel",
-        "Zen",
-        "Zev",
-        "Zhi",
-        "Ziv",
-        "Zon"
-    ]; // List of random names for the units
+    freshEmojis = [ ...unitEmojis ]; // emoticons that are not used by any unit yet
+    emojiUsageNumber = 1; // number of times the same emoticon can be used in this game
 
     // STATIC PROPERTIES //
     static #counter = 0; // simple counter
+    static DEBUG = false; // set to true to enable assertAllData() checks
+    static KALEIDO_MAX_ATTEMPTS = 30; // number of times to try placing a Kaleido hole orbit before giving up (falls back to plain Snowflake)
     static Status = Object.freeze({
         "Active": "Active", /* this game is still active */
         "Over":   "Over"    /* this game is over */
@@ -1247,22 +983,23 @@ class Game {
     static Cheat = Object.freeze({
         "NoFogOfWar":   "NoFogOfWar",   /* removes the fog of war from the map */
         "Invulnerable": "Invulnerable", /* enemy units cannot convert your units anymore */
-        "ShowIntents":  "ShowIntents",  /* shows the enemy's intents */
-        "ShowColors":   "ShowColors"    /* shows the enemy players in different colors */
+        "ShowIntents":  "ShowIntents"   /* shows the enemy's intents */
     });
     static Pattern = Object.freeze({
         "Casual":    "Casual",    /* Resources placed completely randomly */
         "Uniform":   "Uniform",   /* Resources placed at regular intervals, evenly equidistributed */
-        "Snowflake": "Snowflake", /* Resources placed randmoly by using the symmetry of a snowflake */
+        "Snowflake": "Snowflake", /* Resources placed randomly using the 12-fold symmetry of a snowflake */
+        "Kaleido":   "Kaleido",   /* Snowflake layout PLUS one randomly-chosen hole reflected through the same 12-fold symmetry (the game's default) */
         "Empty":     "Empty"      /* No resources */
     });
 
     // CONSTRUCTOR //
-    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Snowflake ) {
+    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined ) {
         this.id = "g" + (++Game.#counter);
         this.map = map;
         this.resourcePattern = resourcePattern;
-        this.#currentRound = new Round( this.roundCounter, this );
+        this.rng = new SeededRandom( seed !== undefined ? seed : Date.now() );
+        this.#currentRound = new Round( this.roundCounter );
 
         // Add the players to the game //
         let thisGame = this;
@@ -1271,8 +1008,14 @@ class Game {
         } );
 
         // Add a neutral player, to be used as a "resource" //
-        let resource = new Player( "Resource", Player.Type.Passive );
+        let resource = new Gamer( "Resource", Gamer.Type.Passive );
         Game.addNewPlayer( thisGame, resource );
+
+        // Kaleido: before placing any resource, carve out an extra symmetric hole pattern //
+        // (one randomly-chosen cell reflected through the same D6 orbit used by Snowflake) //
+        if ( this.resourcePattern === Game.Pattern.Kaleido ) {
+            Game.applyKaleidoHoles( this );
+        }
 
         // Add the resources by using some specified pattern //
         let unitCount = 0, unit, cell, cells;
@@ -1280,7 +1023,7 @@ class Game {
             case Game.Pattern.Casual:
                 // Resources positioned randomly //
                 for ( let index = Object.keys(this.units).length; index < this.map.defaultUnitCount; ++index ) {
-                    unit = new Unit( this, resource, this.map.getRandomEmptyCell() );
+                    unit = new Unit( this, resource, this.map.getRandomEmptyCell( this.rng ) );
                     resource.addUnit( unit );
                     this.units[ unit.id ] = unit;
                 }
@@ -1297,7 +1040,8 @@ class Game {
                 }
                 break;
             case Game.Pattern.Snowflake:
-                // Resources positioned to form a snowflake
+            case Game.Pattern.Kaleido:
+                // Resources positioned to form a snowflake (Kaleido uses the same placement — its holes were applied above) //
                 cell = this.map.getCell( 0, 0 );
                 if ( !cell.isHole ) {
                     unit = new Unit( this, resource, cell );
@@ -1308,21 +1052,8 @@ class Game {
                 while ( unitCount < this.map.defaultUnitCount ) {
                     for ( let y = 0; y < this.map.length; ++y ) {
                         for ( let x = 0; x < this.map.length-y; ++x ) {
-                            if ( unitCount < this.map.defaultUnitCount && Math.random()*this.map.totalCells < this.map.defaultUnitCount ) {
-                                cells = [
-                                    /*northEastCell    */this.map.getCell(    x,    y ),
-                                    /*northCell        */this.map.getCell(   -y,  x+y ),
-                                    /*northWestCell    */this.map.getCell( -x-y,    x ),
-                                    /*southWestCell    */this.map.getCell(   -x,   -y ),
-                                    /*southCell        */this.map.getCell(    y, -x-y ),
-                                    /*southEastCell    */this.map.getCell(  x+y,   -x ),
-                                    /*northEastCellTwin*/this.map.getCell(    y,    x ),
-                                    /*northCellTwin    */this.map.getCell(   -x,  x+y ),
-                                    /*northWestCellTwin*/this.map.getCell( -x-y,    y ),
-                                    /*southWestCellTwin*/this.map.getCell(   -y,   -x ),
-                                    /*southCellTwin    */this.map.getCell(    x, -x-y ),
-                                    /*southEastCellTwin*/this.map.getCell(  x+y,   -y )
-                                ];
+                            if ( unitCount < this.map.defaultUnitCount && this.rng.next()*this.map.totalCells < this.map.defaultUnitCount ) {
+                                cells = this.map.getSnowflakeSymmetryCells( x, y );
                                 cells.forEach(function( cell, index ) {
                                     if ( !cell.currentUnit && !cell.isHole ) {
                                         unit = new Unit( thisGame, resource, cell );
@@ -1343,32 +1074,101 @@ class Game {
     }
 
     // FUNCTIONS //
-    static addNewPlayer( game, player, playerIndex ) {
-        player.parentGame = game;
+    static addNewPlayer( game, player, playerIndex ) { // Adds a player to a game, together with its first unit. Without an index, it is the neutral player //
+        console.assert( game && player, "Null argument found on function", game, player );
         game.players[ player.id ] = player;
+
+        // The competing players get their faction by order of seat //
+        if ( Number.isInteger(playerIndex) && playerIndex >= 0 && playerIndex < orderedFactions.length ) {
+            player.faction = orderedFactions[ playerIndex ];
+        }
+
+        // Place the first unit in the starting cell, which is also the origin of the local coordinates //
         if ( Number.isInteger(playerIndex) && playerIndex >= 0 && playerIndex < game.map.getStartingCells().length ) {
-            let randomStartingCell = game.map.getStartingCells()[ playerIndex ];
-            player.setStartingCell( randomStartingCell );
-            let unit = new Unit( game, player, player.startingCell );
+            let startingCell = game.map.getStartingCells()[ playerIndex ];
+            player.originX = startingCell.x;
+            player.originY = startingCell.y;
+            let rotations = game.map.getStartingRotations();
+            if ( playerIndex < rotations.length ) {
+                player.rotation = rotations[ playerIndex ];
+            }
+            let unit = new Unit( game, player, startingCell );
             player.addUnit( unit );
             game.units[ unit.id ] = unit;
         }
     }
+    static applyKaleidoHoles( game ) { // Turns one random cell and all its symmetric ones into holes //
+        console.assert( game, "Null argument found on function", game );
+        /* REMARK: some cells are not suitable, so many of them may be tried:
+        (1) the center of the map is symmetric to itself only; (2) the cell must not be a hole already;
+        (3) no starting cell can become a hole; (4) the holes must not split the map into separate parts.
+        If no cell is suitable, then the map does not change */
+        let map = game.map;
+
+        // Collect candidate seeds: non-hole, non-origin, non-starting //
+        let startingCellIds = {};
+        map.getStartingCells().forEach( function( cell ) { startingCellIds[ cell.id ] = true; } );
+        let originCellId = map.getCell( 0, 0 ).id;
+        let candidates = [];
+        for ( let cellId in map.cells ) {
+            let cell = map.cells[ cellId ];
+            if ( cell.isHole ) continue;
+            if ( cell.id === originCellId ) continue;
+            if ( startingCellIds[ cell.id ] ) continue;
+            candidates.push( cell );
+        }
+
+        for ( let attempt = 0; attempt < Game.KALEIDO_MAX_ATTEMPTS && candidates.length > 0; ++attempt ) {
+            // Pick a random candidate using the game's seeded RNG //
+            let pickIdx = Math.floor( game.rng.next() * candidates.length );
+            let seed = candidates[ pickIdx ];
+            candidates.splice( pickIdx, 1 ); // don't retry the same seed
+
+            // Compute the D6 orbit (de-duplicated) //
+            let orbit = map.getSnowflakeSymmetryCells( seed.x, seed.y );
+
+            // Reject if any orbit member is a starting cell — constraint (3) //
+            let touchesStarting = false;
+            for ( let i = 0; i < orbit.length; ++i ) {
+                if ( startingCellIds[ orbit[i].id ] ) { touchesStarting = true; break; }
+            }
+            if ( touchesStarting ) continue;
+
+            // Mark all non-hole orbit members as holes; remember what we changed so we can roll back //
+            let marked = [];
+            for ( let i = 0; i < orbit.length; ++i ) {
+                let c = orbit[i];
+                if ( !c.isHole ) { c.isHole = true; marked.push( c ); }
+            }
+            if ( marked.length === 0 ) continue; // whole orbit was already DoF holes — no-op
+
+            // Connectivity check — constraint (4) //
+            if ( map.areNonHoleCellsConnected() ) return true;
+
+            // Failed: roll back and try again //
+            for ( let i = 0; i < marked.length; ++i ) marked[ i ].isHole = false;
+        }
+        return false; // exhausted attempts without a valid placement — caller falls through to regular Snowflake placement
+    }
 
     // METHODS //
+    mirrorPlayers() { // Gives a mirrored view to half of the players (on average), so that nobody can take advantage of the difference between left and right //
+        for ( let playerId in this.players ) {
+            let player = this.players[ playerId ];
+            if ( player.faction !== Faction.Neutral ) player.isMirrored = ( this.rng.next() < 0.5 );
+        }
+    }
     getTotalUnits() { // Gets the total number of units on this game //
         return Object.keys( this.units ).length;
     }
-    getFreshRandomName() { // Gets a random unique name //
-        let randomName, isNameNotFresh = true;
-        while ( isNameNotFresh ) {
-            randomName = this.names[ Math.floor(Math.random()*this.names.length) ]; //Math.random().toString( 36 ).replace( /[^a-z]+/g, "" ).substr( 0, 2 ).toUpperCase();
-            if ( !this.units[randomName] ) {
-                this.units[ randomName ] = true;
-                isNameNotFresh = false;
-            }
+    getFreshRandomEmoji() { // Gets a random emoticon that is not used by any other unit //
+        /* When a big map has more units than emoticons, all the emoticons are used again with a numeric suffix: "🚀", then "🚀2", then "🚀3" */
+        if ( this.freshEmojis.length === 0 ) {
+            let suffix = ++this.emojiUsageNumber;
+            this.freshEmojis = unitEmojis.map( function( emoji ) { return emoji + suffix; } );
         }
-        return randomName;
+        let randomIndex = Math.floor( this.rng.next()*this.freshEmojis.length );
+        return this.freshEmojis.splice( randomIndex, 1 )[ 0 ];
     }
     addIntent( intent ) { // Adds an intent on this game //
         console.assert( intent, "Null argument found on method", this, intent );
@@ -1380,14 +1180,11 @@ class Game {
     playNextRound() { // Moves time forward by playing the next round of the game //
         // Start the game, if needed //
         if ( this.#currentRound.roundNumber === 0 ) {
-            console.log( "Game started" );
+            if ( Game.DEBUG ) console.log( "Game started" );
         } else {
             // Loop over all the units in the game //
             for ( let unitId in this.units ) {
                 let unit = this.units[ unitId ];
-
-                // Reset the selectable and the visible cells for this unit //
-                unit.resetVisibility();
 
                 // Include a HOLD intent to all the units without intent //
                 if ( !unit.currentIntent ) {
@@ -1403,10 +1200,10 @@ class Game {
         for ( let playerId in this.players ) {
             let player = this.players[ playerId ];
             if ( player.getTotalUnits() === 0 ) {
-                player.status = Player.Status.Defeated;
+                player.status = Gamer.Status.Defeated;
             } else {
                 if ( player.getTotalUnits() === this.getTotalUnits() ) {
-                    player.status = Player.Status.Victorious;
+                    player.status = Gamer.Status.Victorious;
                     this.status = Game.Status.Over;
                 }
             }
@@ -1414,26 +1211,19 @@ class Game {
 
         // Set the next round //
         ++this.roundCounter;
-        this.#previousRound = this.#currentRound;
-        this.#currentRound = new Round( this.roundCounter, this );
-        this.roundHistory.push( this.#currentRound );
+        this.lastRound = this.#currentRound;
+        this.#currentRound = new Round( this.roundCounter );
 
-        // Set intents for the players //
+        // All the units hold, unless they receive some command before the next round //
         for ( let playerId in this.players ) {
-            let player = this.players[ playerId ];
-            player.chooseNewIntents();
+            this.players[ playerId ].setHoldIntents();
+            this.players[ playerId ].explore();
         }
 
-        // Assert clean state of the data //
-        this.assertAllData(); //TODO comment this out at some point in the future
+        // Assert clean state of the data (debug only) //
+        if ( Game.DEBUG ) this.assertAllData();
     }
     assertAllData() { // Asserts that all the data in the game makes logical sense //
-        // Check the players //
-        for ( let playerId in this.players ) {
-            let player = this.players[ playerId ];
-            console.assert( player.parentGame, "Null argument found on player", player );
-        }
-
         // Check the cells //
         for ( let cellId in this.map.cells ) {
             let cell = this.map.cells[ cellId ];
@@ -1443,15 +1233,14 @@ class Game {
         // Check the units //
         for ( let unitId in this.units ) {
             let unit = this.units[ unitId ];
-            console.assert( unit.parentMap && unit.parentGame && unit.currentPlayer && unit.currentCell, "Null argument found on unit", unit );
+            console.assert( unit.parentGame && unit.currentPlayer && unit.currentCell, "Null argument found on unit", unit );
 
             // Check that the current cell has a reference to the unit //
             console.assert( unit.currentCell.currentUnit && unit.currentCell.currentUnit === unit, "Cell does not have reference to its occupying unit", unit );
         }
 
         // Check the intents //
-        let round = this.#previousRound;
-        //console.assert( round.roundNumber === roundIndex, "This round does not have the correct round number " + roundIndex, round );
+        let round = this.lastRound;
         for( let intentId in round.intents ) {
             let intent = round.intents[ intentId ];
             console.assert( intent.unit && intent.step.nextCell, "Null argument found on intent", intent );

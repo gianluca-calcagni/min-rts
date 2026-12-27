@@ -1,191 +1,490 @@
 "use strict";
 
-//TODO use second-click + drag
-//TODO hover internal position when hovering on border
-//TODO show pictures instead of names on the pieces
+// This file must be loaded after utils.js, connection.js and hexBoard.js. It never refers to the classes in domain.js.
 
 // CLASSES //
 
-class Position { // Represents a position, internal or external, of some board
+class Piece { // Client-side representation of a visible unit, built from RoundResult.visibleUnits //
     // INSTANCE PROPERTIES //
-    board; // reference to the parent board
-    id;  // ID of this position, depending on its coordinates
-    x;   // absolute coordinate X of this position in the board
-    y;   // absolute coordinate Y of this position in the board
-    cell; // the cell related to this position
-    value; // label of this position to show to the player
-    type;  // type of this position
+    unitId; // ID of this unit: it is an emoticon, also used as its label
+    x; // coordinate X of the cell where this piece is
+    y; // coordinate Y of the cell where this piece is
+    isFriendly; // true if (and only if) this piece belongs to this player
+    faction; // owner of this piece as seen by this player: a Faction value. This player's own pieces are always Faction.Self
+    currentIntentDirection; // direction of an enemy intent, sent by the server only in case of the cheat ShowIntents
+    nextDirection = null;   // direction of the next step of a friendly piece, according to its standing order. Null if it will hold
+
+    // CONSTRUCTOR //
+    constructor( data ) {
+        console.assert( data, "Null argument found on constructor", data );
+        this.unitId = data.unitId;
+        this.x = data.x;
+        this.y = data.y;
+        this.isFriendly = data.isFriendly;
+        this.faction = data.faction;
+        this.currentIntentDirection = data.currentIntentDirection;
+    }
+}
+
+class Order { // A standing order given by the player to one unit. It may last for many rounds, but the server does not know it: at each round, the server receives the next step only //
+    // INSTANCE PROPERTIES //
+    type; // type of this order
+    direction = null; // direction of the last step made by the unit. For a marching unit, it is the direction to follow
+    targetX = null; // coordinate X of the cell to reach
+    targetY = null; // coordinate Y of the cell to reach
+    targetUnitId = null; // ID of the unit to chase or to escort, as long as it is visible
 
     // STATIC PROPERTIES //
     static Type = Object.freeze({
-        "Hole":     "is-hole",     /* this position is a hole in the board */
-        "External": "is-external", /* this position is outside of the board */
-        "Border":   "is-border",   /* this position is outside of the board but confining with it */
-        "Internal": "is-internal", /* this position is inside the board */
-        "Xen":      "is-xen"       /* this position has some unknown type */
+        "Move":  "Move",  /* the unit must reach some cell, or follow some other unit */
+        "March": "March"  /* the unit must keep going in the same direction */
+        /* There is no order for the units on hold */
     });
 
     // CONSTRUCTOR //
-    constructor( board, id, x, y ) {
-        console.assert( board && id && Number.isInteger(x) && Number.isInteger(y), "Null argument found on constructor", board, id, x, y );
-        this.board = board;
-        this.id = id;
-        this.x = x;
-        this.y = y;
-        this.cell = board.map.getCell( x, y );
-        this.value = [ this.cell.x + board.length - 1, this.cell.y + board.length - 1 ].toString();
-        this.type = this.cell.isHole ? Position.Type.Hole : board.isBorder(x,y) ? Position.Type.Border : board.isExternal(x,y) ? Position.Type.External : board.isInternal(x,y) ? Position.Type.Internal : Position.Type.Xen;
+    constructor( type ) {
+        console.assert( type, "Null argument found on constructor", type );
+        this.type = type;
+    }
+
+    // FUNCTIONS //
+    static createMove( targetX, targetY, targetUnitId ) { // Creates an order about reaching some cell, or following the unit in that cell //
+        console.assert( Number.isInteger(targetX) && Number.isInteger(targetY), "Invalid argument found on function", targetX, targetY );
+        let order = new Order( Order.Type.Move );
+        order.targetX = targetX;
+        order.targetY = targetY;
+        order.targetUnitId = targetUnitId;
+        return order;
+    }
+    static createMarch( direction ) { // Creates an order about marching in some direction //
+        console.assert( direction, "Null argument found on function", direction );
+        let order = new Order( Order.Type.March );
+        order.direction = direction;
+        return order;
     }
 }
 
-class Board { // Add square/rhombus visual options
+class PlayerMemory { // What the player has in mind about one game. The browser keeps it, so that nothing is lost after refreshing the page //
+    /* REMARK: the server knows everything else. The session storage belongs to one browser tab, and it is erased when that tab is closed */
+
     // INSTANCE PROPERTIES //
-    map; // a reference to the parent map that must be represented as this board
-    length; // length of the parent map
-    shape; // the shape of this board
-    diameter; // diameter of the part of the map that contains the internal positions and their borders
-    outerSquareLength; // length of the outer square that contains all the cells
-    outerSquareHeight; // height of the outer square that contains all the cells
-    firstY; // the first coordinate Y (from the bottom) of the outer square
-    centerCoordinates = [ 0, 0 ]; // the coordinates of the center
-    isFlipped = false; // true if (and only if) the board has been flipped
-    turnsNumber = 0; // the number of clockwise turns this board has been rotated
+    gameId;      // ID of the game
+    orders = {}; // map: unitId → Order (standing orders of the friendly pieces)
+    ghosts = {}; // map: cellId → unitId (neutral units that were seen in the past)
+    seatKey;     // secret received from the server, to take the same seat again
 
     // STATIC PROPERTIES //
-    static Shape = Object.freeze({
-        "Hexagon": "Hexagon", /* this board is shaped as an hexagon */
-        "Rhombus": "Rhombus", /* this board is shaped as a rhombus */
-        "Square":  "Square"   /* this board is shaped as a square */
-    });
+    static KEY_PREFIX = "minrts:"; // first part of all the keys used in the storage
 
-    // CONSTRUCTORS //
-    constructor( map ) {
-        this.map      = map;
-        this.length   = map.length;
-        this.shape    = map.shape;
-        this.diameter = map.diameter;
-
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Board.Shape.Hexagon:
-                this.outerSquareLength = 2*this.length + 1;
-                this.outerSquareHeight = 2*this.length + 1;
-                this.firstY = -this.length;
-                break;
-            case Board.Shape.Square:
-                this.outerSquareLength = this.diameter + 2;
-                this.outerSquareHeight = this.diameter + 2;
-                this.firstY = -this.length;
-                break;
-            default: /*Board.Shape.Rhombus*/
-                this.outerSquareLength = this.diameter + Math.floor(this.diameter/2) + 2;
-                this.outerSquareHeight = this.diameter + 2;
-                this.firstY = -this.length;
-                break;
-        }
+    // CONSTRUCTOR //
+    constructor( gameId ) {
+        console.assert( gameId, "Null argument found on constructor", gameId );
+        this.gameId = gameId;
     }
 
     // METHODS //
-    isInternal( x, y ) {
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        let centerX = this.centerCoordinates[ 0 ];
-        let centerY = this.centerCoordinates[ 1 ];
-        let totCellsInRow = this.getTotalCellsPerRow( y );
-        let firstX = this.getFirstXPerRow( y );
-        return x >= firstX+centerX && x < firstX+totCellsInRow+centerX && y <= this.firstY+this.diameter+centerY && y > this.firstY+centerY;
-    }
-    isExternal( x, y ) { // Returns true if (and only if) the absolute coordinates lie externally of the board //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        return !this.isInternal(x,y);
-    }
-    isBorder( x, y ) { // Returns true if (and only if) the absolute coordinates lie externally of the board, but adjacent to internal positions //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        return this.isExternal(x,y) && (
-            this.isInternal(x,y+1) || this.isInternal(x+1,y) || this.isInternal(x+1,y-1) || this.isInternal(x,y-1) || this.isInternal(x-1,y) || this.isInternal(x-1,y+1)
-        )
-    }
-    getTotalCellsPerRow( y ) { // Gets the total number of internal positions to be found on a given row of the map
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Board.Shape.Hexagon:
-                return ( y >= 0 ) ? this.diameter - y : this.diameter + y;
-            default: /*Board.Shape.Square, Board.Shape.Rhombus*/
-               return this.diameter;
+    save( orders, ghosts ) { // Saves everything into the storage //
+        console.assert( orders && ghosts, "Null argument found on method", this, orders, ghosts );
+        this.orders = orders;
+        this.ghosts = ghosts;
+        try {
+            window.sessionStorage.setItem( PlayerMemory.KEY_PREFIX + this.gameId, JSON.stringify( { orders: orders, ghosts: ghosts, seatKey: this.seatKey } ) );
+        } catch ( e ) {
+            /* The storage is either full or forbidden. The game goes on, but refreshing the page will put all the pieces on hold */
         }
     }
-    getFirstXPerRow( y ) { // Gets the coordinate X of the first internal position on a given row of the map
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Board.Shape.Hexagon:
-                return ( y >= 0 ) ? -this.length + 1 : -this.length + 1 - y;
-            case Board.Shape.Square:
-                return ( this.diameter % 2 == 1 ) ? -Math.ceil((y-this.length)/2) + 1 : -Math.floor((y-this.length)/2) + 1;
-            default: /*Board.Shape.Rhombus*/
-                return -(this.length - 1);
+    load() { // Loads everything from the storage, if this tab knows the game //
+        try {
+            let record = JSON.parse( window.sessionStorage.getItem( PlayerMemory.KEY_PREFIX + this.gameId ) );
+            if ( record ) {
+                this.orders = record.orders;
+                this.ghosts = record.ghosts;
+                this.seatKey = record.seatKey;
+            }
+        } catch ( e ) {
+            /* The storage is forbidden */
         }
-    }
-    getOffsetPerRow( y ) { // Gets the offset in respect to the actual square grid. This is combined with firstX to obtain the coordinate X of the first external position on a given row of the map
-        // Apply different logic depending on the shape of this map //
-        switch( this.shape ) {
-            case Board.Shape.Hexagon:
-                return ( this.length % 2 == 0 ) ? Math.ceil( (this.outerSquareHeight - this.getTotalCellsPerRow(y))/2 ) : Math.floor( (this.outerSquareHeight - this.getTotalCellsPerRow(y))/2 );
-            case Board.Shape.Square:
-                return ( this.diameter % 2 == 0 ) ? Math.ceil( (this.outerSquareHeight - this.diameter)/2 ) : Math.floor( (this.outerSquareHeight - this.diameter)/2 );
-            default: /*Board.Shape.Rhombus*/
-                return ( this.diameter % 2 == 0 ) ? Math.ceil( (y+this.length-1)/2 ) + 1 : Math.floor( (y+this.length-1)/2 ) + 1;
-        }
-    }
-    flip() { // Re-renders the board after flipping the x and the y coordinates //
-        this.isFlipped = !this.isFlipped;
-    }
-    turnClockwise() { // Re-renders the board after rotating it by 60 degrees clockwise
-        this.turnsNumber = this.turnsNumber + 1;
-    }
-    turnAntiClockwise() { // Re-renders the board after rotating it by 60 degrees anti-clockwise
-        this.turnsNumber = this.turnsNumber - 1;
-    }
-    translateCenterTo( x, y ) {
-        this.centerCoordinates = [ x, y ];
     }
 }
 
+class Pathfinder { // Moves many units towards their targets without letting them block each other //
+    /* REMARK: this is known as "prioritized planning with a reservation table", the technique behind Cooperative A* (Silver, 2005).
+    Here it looks one step ahead only, and it does not consider the units of the other players.
+    As an exception, a traveller with "canShareCell" does not need any reservation, so that many units can attack the same target together */
 
+    // FUNCTIONS //
+    static getNextDirections( travellers, board ) { // Gets the map from the ID of each travelling unit to the direction of its next step, or null if it must hold. A traveller is { unitId, x, y, targetX, targetY, canShareCell } //
+        console.assert( travellers && board, "Null argument found on function", travellers, board );
+        // The units closer to their target choose first //
+        let unitIdToDistance = {};
+        travellers.forEach( function( traveller ) {
+            unitIdToDistance[ traveller.unitId ] = getDistance( traveller.x, traveller.y, traveller.targetX, traveller.targetY, board.length, board.shape );
+        } );
+        let sortedTravellers = [ ...travellers ].sort( function( a, b ) {
+            return unitIdToDistance[ a.unitId ] - unitIdToDistance[ b.unitId ] || ( a.unitId < b.unitId ? -1 : 1 );
+        } );
 
-/* RENDERERS */
+        // Each unit reserves its favourite cell among those still available, otherwise it holds //
+        let reservedCellIds = {};
+        let unitIdToDirection = {};
+        sortedTravellers.forEach( function( traveller ) {
+            let step = Pathfinder.getBestSteps( traveller, board ).find( function( step ) { return traveller.canShareCell || !reservedCellIds[ step.cellId ]; } );
+            if ( step && !traveller.canShareCell ) reservedCellIds[ step.cellId ] = true;
+            unitIdToDirection[ traveller.unitId ] = step ? step.direction : null;
+        } );
+        return unitIdToDirection;
+    }
+    static getBestSteps( traveller, board ) { // Gets the steps that bring a unit as close as possible to its target. They are all equivalent, but the first one is the favourite //
+        console.assert( traveller && board, "Null argument found on function", traveller, board );
+        let targetDelta = getCanonicalCoords( traveller.targetX - traveller.x, traveller.targetY - traveller.y, board.length, board.shape );
+        let targetSextant = Compass.getSextant( targetDelta[0], targetDelta[1] );
 
-class Play {
+        // Find all the possible steps //
+        let steps = [];
+        orderedDirections.forEach( function( direction ) {
+            let increment = directionIncrements[ direction ];
+            let cell = getCanonicalCoords( traveller.x + increment[0], traveller.y + increment[1], board.length, board.shape );
+            if ( !board.holeCells[ cell.toString() ] ) {
+                steps.push({
+                    direction: direction,
+                    cellId: cell.toString(),
+                    distance: getDistance( cell[0], cell[1], traveller.targetX, traveller.targetY, board.length, board.shape ),
+                    turnsNumber: Compass.getTurnsNumber( Compass.getSextant( increment[0], increment[1] ), targetSextant )
+                });
+            }
+        } );
+
+        // Keep the best ones only //
+        let minDistance = Math.min( ...steps.map( function( step ) { return step.distance; } ) );
+        return steps.filter( function( step ) {
+            return step.distance === minDistance;
+        } ).sort( function( a, b ) {
+            return a.turnsNumber - b.turnsNumber;
+        } );
+    }
+}
+
+class Command { // A player instruction for one unit, sent to the server via SubmitCommands //
     // INSTANCE PROPERTIES //
-    boardElement; // the HTML component that contains the board on the screen
-    board; // the board to draw on the screen. It is a representation of the map of the game
-    parentGame; // reference to the parent game
-    rows; // all the rows shown on the scrren. Each row contains some positions
-    positions; // map from position ID to position. This is a one-to-one relationship with the positions rendered in the HTML window for this player
-    player; // the player to which the game is shown
-    selectedUnits = {}; // a map of all the friendly units that are currently being selected by the player (this is used to assign intents in bulk)
-    isGameOverForPlayer = false; // true if (and only if) this game is over or the player has been defeated
-    automaticPlay; // if auto-play is on, this variable contains the javascript setInterval running automatically
-
-    isRightClick = false;
-    selectionBoxElement; // the selection box that is used to select multiple pieces with the mouse
-    isSelectionBoxDragging = false;
-    selectionBoxX = null;
-    selectionBoxY = null;
+    unitId;      // ID of the unit that receives this command
+    commandType; // type of this command: "Move", "Hold", or "March"
+    targetX;     // coordinate X of the cell to reach, or null if it does not matter
+    targetY;     // coordinate Y of the cell to reach, or null if it does not matter
+    directionX;  // increment of the coordinate X for a marching unit, or null if it does not matter
+    directionY;  // increment of the coordinate Y for a marching unit, or null if it does not matter
 
     // CONSTRUCTOR //
-    constructor( boardElement, game, player ) {
-        console.assert( boardElement && game && player && game.players[player.id], "Null argument found on constructor", boardElement, game, player );
-        this.boardElement = boardElement;
-        this.board = new Board( game.map );
-        this.parentGame = game;
-        this.player = player;
+    constructor( unitId, commandType, targetX, targetY, directionX, directionY ) {
+        console.assert( unitId && commandType, "Null argument found on constructor", unitId, commandType );
+        this.unitId = unitId;
+        this.commandType = commandType;
+        this.targetX = targetX !== undefined ? targetX : null;
+        this.targetY = targetY !== undefined ? targetY : null;
+        this.directionX = directionX !== undefined ? directionX : null;
+        this.directionY = directionY !== undefined ? directionY : null;
+    }
+}
 
-        /* Render the board */
-        this.firstRender();
+class Play { // The game as seen by the player: it shows the board, it collects the orders, and it talks to the server //
+    // INSTANCE PROPERTIES //
+    boardElement; // the HTML element that contains the board on the screen
+    board;        // the board to draw on the screen. It is a representation of the map of the game
+    connection;   // conversation with the server, or null if it is over
+    onGameInit;   // function that receives the first message about the game
+    onStartFailed; // function that receives the reason why the game cannot start
+    playerId;     // this player's ID (assigned by server)
+    cheats;       // cheat flags from server
+
+    positions;           // map: ID of the position → Position
+    showCoords = false;  // when true, each cell displays its local (x,y) coordinates
+
+    // Client-side game state (from RoundResult) //
+    holeCells = {};      // set: cellId → true (holes known so far, in local coords)
+    pieces = {};         // map: unitId → Piece
+    piecesByCell = {};   // map: cellId → Piece
+    neutralGhosts = {};  // map: cellId → unitId (neutral units, where they were seen the last time)
+    lostPieces = {};     // map: cellId → event (friendly pieces converted out of sight during the last round)
+    spottedUnitIds = {}; // set: unitId → true (enemies that have come into sight during the last round)
+    visibleCells = {};   // set: cellId → true
+    visitedCells = {};   // set: cellId → true
+    events = [];         // events from last round
+    eventsByUnit = {};   // map: unitId → event
+    playerStats = {};    // { playerUnitCount, totalUnitCount, playerStatus }
+    roundNumber = 0;     // number of the last round
+
+    selectedPieces = {}; // map: unitId → Piece (friendly pieces currently selected)
+    orders = {};         // map: unitId → Order (standing orders of the friendly pieces; those on hold have none)
+    isRecorded = false;  // true if the server is recording this game
+    memory;              // the PlayerMemory used to resume this game after refreshing the page
+    isWaitingForServer = false; // true while the server is resolving a round
+    answerTimer;         // timer that detects a server that does not answer
+    isGameOverForPlayer = false; // true if (and only if) the game is over, or this player has been defeated
+    automaticPlay;       // timer of the automatic play, or null if it is not running
+    autoPlaySpeed;       // milliseconds between two rounds of the automatic play. If it is missing, there is a default
+
+    hoveredTwinElement = null; // internal position highlighted while hovering its copy on the border of the map
+    isRightClick = false; // true if the mouse button being pressed is the right one
+    selectionBoxElement;  // the selection box that is used to select multiple pieces with the mouse
+    isSelectionBoxDragging = false; // true if the player is drawing the selection box
+    selectionBoxX = null; // coordinate X of the point of the page where the selection box starts
+    selectionBoxY = null; // coordinate Y of the point of the page where the selection box starts
+    #listenerAbort = null; // AbortController for event listeners (cleanup on re-render)
+
+    // Elements of the header //
+    statsElement; // number of units of the player, or the final banner
+    timeElement;  // number of the round
+    recElement;   // sign that the game is being recorded
+    playToggleButtonElement; // button that starts and stops the automatic play
+    replayButtonElement; // button that opens the replay viewer
+    resignButtonElement; // button to give up
+
+    // STATIC PROPERTIES //
+    static ANSWER_TIMEOUT = 10000; // milliseconds to wait for the answer of the server
+
+    // CONSTRUCTOR //
+    constructor( boardElement, statsElement, timeElement, recElement, playToggleButtonElement, replayButtonElement, resignButtonElement ) {
+        this.boardElement = boardElement;
+        this.statsElement = statsElement;
+        this.timeElement = timeElement;
+        this.recElement = recElement;
+        this.playToggleButtonElement = playToggleButtonElement;
+        this.replayButtonElement = replayButtonElement;
+        this.resignButtonElement = resignButtonElement;
     }
 
-    /* FUNCTIONS */
+    // INITIALIZATION //
+    start( connection, gameId, name ) { // Starts talking to the server, and asks for a seat: either in a specific game, or wherever the server prefers //
+        console.assert( connection, "Null argument found on method", this, connection );
+        let play = this;
+        this.connection = connection;
+        connection.onMessage = function( message ) {
+            play.handleServerMessage( message );
+        };
+        connection.onClose = function( reason ) {
+            play.handleDisconnection( reason );
+        };
+        let message = { type: "JoinGame", playerType: "Human", name: name };
+        if ( gameId ) {
+            let memory = new PlayerMemory( gameId );
+            memory.load();
+            message.gameId = gameId;
+            message.seatKey = memory.seatKey;
+        }
+        this.sendMessage( message );
+    }
+    sendMessage( message ) { // Sends a message to the server, and waits for its answer //
+        console.assert( message, "Null argument found on method", this, message );
+        let play = this;
+        clearTimeout( this.answerTimer );
+        this.isWaitingForServer = true;
+        this.connection.send( message );
+
+        // The server may disappear without any notice //
+        this.answerTimer = setTimeout( function() {
+            play.stop();
+            play.handleDisconnection( "The server does not answer anymore" );
+        }, Play.ANSWER_TIMEOUT );
+    }
+    stop() { // Leaves the game. The server keeps it //
+        if ( this.connection ) this.connection.close();
+        this.connection = null;
+    }
+
+    // MESSAGES FROM THE SERVER //
+    handleServerMessage( message ) { // Handles any message from the server //
+        console.assert( message, "Null argument found on method", this, message );
+        if ( message.type === "Reminder" ) { /* it is not an answer */
+            this.timeElement.innerText = this.getTimeLabel() + " · the others are waiting for you" + ( message.maxWait ? " (" + message.maxWait + " min at most)" : "" );
+            return;
+        }
+        clearTimeout( this.answerTimer );
+        this.isWaitingForServer = ( message.type === "Waiting" ); // the round cannot be played until all the players are ready
+        switch ( message.type ) {
+            case "GameInit":
+                this.handleGameInit( message );
+                break;
+            case "RoundResult":
+                this.handleRoundResult( message, true );
+                break;
+            case "Waiting":
+                this.timeElement.innerText = this.getTimeLabel() + " · waiting for the other players";
+                break;
+            case "GameOver":
+                this.handleGameOver( message );
+                break;
+            case "JoinRefused":
+                this.stop();
+                this.onStartFailed( message.reason );
+                break;
+        }
+    }
+
+    handleDisconnection( reason ) { // Stops the game, because the server is not available anymore //
+        console.assert( reason, "Null argument found on method", this, reason );
+        this.connection = null;
+        clearTimeout( this.answerTimer );
+        if ( !this.playerId ) {
+            this.onStartFailed( reason );
+            return;
+        }
+        this.stopAutomaticPlay();
+        if ( this.isGameOverForPlayer ) return; // the final banner is more important
+        this.recElement.innerHTML = "";
+        this.statsElement.innerText = reason;
+        this.statsElement.classList.remove( "is-gain", "is-loss" );
+        this.statsElement.classList.add( "is-disconnected" );
+    }
+
+    handleGameInit( message ) { // Handles the initial state of the game //
+        console.assert( message, "Null argument found on method", this, message );
+        // Load what the player remembers about this game //
+        this.playerId = message.playerId;
+        this.isGameOverForPlayer = false; // if it is over, the server is about to say so
+        this.memory = new PlayerMemory( message.gameId );
+        this.memory.load();
+        this.memory.seatKey = message.seatKey;
+
+        // Prepare the board //
+        this.cheats = message.cheats || {};
+        this.isRecorded = message.isRecorded;
+        this.holeCells = {};
+        this.rememberHoles( message.holeCells );
+        this.board = new Board( message.mapConfig );
+        this.board.holeCells = this.holeCells;
+        this.neutralGhosts = this.memory.ghosts;
+        this.applyRoundResult( message.initialState );
+
+        // Resume the standing orders //
+        this.orders = this.memory.orders;
+        this.updateOrders();
+        this.planOrders();
+        this.memory.save( this.orders, this.neutralGhosts );
+
+        // Render the screen //
+        this.selectFirstPiece();
+        this.firstRender();
+        this.statsElement.innerText = this.getStatsLabel();
+        this.timeElement.innerText = this.getTimeLabel();
+
+        // The server sends this message again when the host changes the cheats //
+        if ( this.onGameInit ) this.onGameInit( message );
+        this.onGameInit = null;
+    }
+
+    handleRoundResult( message, isNewRound ) { // Handles the result of a round //
+        console.assert( message, "Null argument found on method", this, message );
+        let previousUnitCount = this.playerStats.playerUnitCount;
+        let previousPieces = this.pieces;
+        this.applyRoundResult( message );
+        this.spottedUnitIds = getSpottedUnitIds( Object.values( this.pieces ), previousPieces );
+        this.updateOrders();
+        this.planOrders();
+        this.memory.save( this.orders, this.neutralGhosts );
+
+        // Keep the selected pieces that are still friendly //
+        let refreshed = {};
+        for ( let unitId in this.selectedPieces ) {
+            let piece = this.pieces[ unitId ];
+            if ( piece && piece.isFriendly ) {
+                refreshed[ unitId ] = piece;
+            }
+        }
+        this.selectedPieces = refreshed;
+
+        // Select the pieces that have just been captured, if their attacker was selected //
+        for ( let i = 0; i < this.events.length; ++i ) {
+            let event = this.events[ i ];
+            if ( event.eventType === GameEvent.Type.Converted && event.attackerUnitId ) {
+                let piece = this.pieces[ event.unitId ];
+                if ( piece && piece.isFriendly && this.selectedPieces[ event.attackerUnitId ] ) {
+                    this.selectedPieces[ piece.unitId ] = piece;
+                }
+            }
+        }
+
+        // Rerender the screen //
+        this.rerender( true );
+        this.statsElement.innerText = this.getStatsLabel();
+        this.statsElement.classList.toggle( "is-gain", this.playerStats.playerUnitCount > previousUnitCount );
+        this.statsElement.classList.toggle( "is-loss", this.playerStats.playerUnitCount < previousUnitCount );
+        this.timeElement.innerText = this.getTimeLabel();
+    }
+
+    handleGameOver( message ) { // Stops the game, and replaces the stats with the final banner //
+        console.assert( message, "Null argument found on method", this, message );
+        if ( this.isGameOverForPlayer ) return;
+        this.isGameOverForPlayer = true;
+        this.stopAutomaticPlay();
+        this.recElement.innerHTML = "";
+        this.replayButtonElement.hidden = !this.isRecorded;
+
+        // Show the result //
+        let labels = { "Victory": "You won", "Defeat": "You were converted", "Resignation": "You resigned" };
+        let isVictory = ( message.result === "Victory" );
+        this.statsElement.innerText = labels[ message.result ] + " · round " + message.finalStats.roundsPlayed;
+        this.timeElement.innerText = this.getTimeLabel();
+        this.resignButtonElement.disabled = true;
+        this.statsElement.classList.remove( "is-gain", "is-loss" );
+        this.statsElement.classList.add( isVictory ? "is-victory" : "is-defeat" );
+    }
+
+    rememberHoles( cellIds ) { // Adds some holes to those known already //
+        console.assert( cellIds, "Null argument found on method", this, cellIds );
+        for ( let i = 0; i < cellIds.length; ++i ) {
+            this.holeCells[ cellIds[i] ] = true;
+        }
+    }
+
+    applyRoundResult( result ) { // Updates the state of this game according to the result of a round //
+        console.assert( result, "Null argument found on method", this, result );
+        let play = this;
+        this.roundNumber = result.roundNumber;
+        this.playerStats = result.playerStats;
+
+        // Update visibility //
+        this.visibleCells = {};
+        for ( let i = 0; i < result.visibleCells.length; ++i ) {
+            this.visibleCells[ result.visibleCells[i] ] = true;
+        }
+        for ( let i = 0; i < result.visitedCells.length; ++i ) {
+            this.visitedCells[ result.visitedCells[i] ] = true;
+        }
+        this.rememberHoles( result.visibleHoles );
+
+        // Update pieces //
+        this.spottedUnitIds = {};
+        this.pieces = {};
+        this.piecesByCell = {};
+        for ( let i = 0; i < result.visibleUnits.length; ++i ) {
+            let data = result.visibleUnits[ i ];
+            let piece = new Piece( data );
+            this.pieces[ piece.unitId ] = piece;
+            let cellId = getCanonicalCoords( piece.x, piece.y, this.board.length, this.board.shape ).toString();
+            this.piecesByCell[ cellId ] = piece;
+        }
+
+        // Update the neutral units seen in the past //
+        this.neutralGhosts = getUpdatedGhosts( this.neutralGhosts, this.visibleCells, Object.keys( this.piecesByCell ).map( function( cellId ) {
+            let piece = play.piecesByCell[ cellId ];
+            return { unitId: piece.unitId, cellId: cellId, faction: piece.faction };
+        } ) );
+
+        // Update events, and find the friendly pieces that have been converted out of sight //
+        this.events = result.events || [];
+        this.eventsByUnit = {};
+        this.lostPieces = {};
+        for ( let i = 0; i < this.events.length; ++i ) {
+            let event = this.events[ i ];
+            this.eventsByUnit[ event.unitId ] = event;
+            if ( event.previousFaction === Faction.Self && !this.pieces[ event.unitId ] ) {
+                let cellId = getCanonicalCoords( event.toX, event.toY, this.board.length, this.board.shape ).toString();
+                this.lostPieces[ cellId ] = event;
+            }
+        }
+    }
+
+    // LISTENERS //
     static onClickListener( event, play ) { // The listener for left-click events //
-        //console.log( "onClickListener", event, play );
         if ( !play.isSelectionBoxDragging ) {
             let positionElement = event.target;
             if ( positionElement.tagName !== "LABEL" ) {
@@ -194,48 +493,39 @@ class Play {
             if ( positionElement.children[2] && positionElement.children[2].id ) {
                 let cellElement = positionElement.children[ 2 ];
                 let position = play.positions[ cellElement.id ];
-                //console.log( "position", position, position.id );
 
-                // Check if the position is found and if it has some piece within //
-                if ( position && position.cell && position.cell.currentUnit ) {
-                    let clickedUnit = position.cell.currentUnit;
-                    // Check if the click has a special modifier or not //
+                // Check if the click has a special modifier or not //
+                if ( position ) {
                     let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
-                    if ( isSpecialKey ) {
-                        // Retrieve the piece within the cell //
-                        let selectedUnit = play.selectedUnits[ clickedUnit.id ];
-
-                        // Check if the piece is currently selected or not //
-                        if ( selectedUnit ) {
+                    let piece = play.piecesByCell[ position.cellId ];
+                    if ( !piece && !isSpecialKey ) {
+                        // There is nothing in this cell //
+                        play.unselectAllPieces();
+                    } else if ( piece && piece.isFriendly ) {
+                        if ( !isSpecialKey ) {
+                            // Select this piece only //
+                            play.selectedPieces = {};
+                            play.selectedPieces[ piece.unitId ] = piece;
+                        } else if ( play.selectedPieces[ piece.unitId ] ) {
                             // If it is selected, remove it from the selection //
-                            delete play.selectedUnits[ clickedUnit.id ];
-                        } else if ( clickedUnit.currentPlayer.id === play.player.id ) {
-                            // If it is not selected and it is friendly, include it in the selection //
-                            play.selectedUnits[ clickedUnit.id ] = clickedUnit;
-                        }
-                    } else {
-                        // Check if the clicked piece is friendly or not //
-                        if ( clickedUnit.currentPlayer.id === play.player.id ) {
-                            // In such a case, include it in the selection //
-                            play.selectedUnits = {};
-                            play.selectedUnits[ clickedUnit.id ] = clickedUnit;
+                            delete play.selectedPieces[ piece.unitId ];
                         } else {
-                            // Otherwise, delete it from the selection // 
-                            delete play.selectedUnits[ clickedUnit.id ];
+                            // If it is not selected, include it in the selection //
+                            play.selectedPieces[ piece.unitId ] = piece;
                         }
-                    }
 
-                    // Rerender the screen //
-                    play.rerender();
+                        // Rerender the screen //
+                        play.rerender();
+                    }
                 }
             }
         } else {
             play.isSelectionBoxDragging = false;
         }
     }
-    static onContextMenuListener( event, play ) { // The listener for right-click events //
-        //console.log( "onContextMenuListener", event, play );
-        let positionElement = event.target; //TODO use special-click to march on position
+
+    static onContextMenuListener( event, play ) { // The listener for right-click events: the selected pieces receive an order //
+        let positionElement = event.target;
         if ( positionElement.tagName !== "LABEL" ) {
             positionElement = positionElement.parentElement;
         }
@@ -243,37 +533,34 @@ class Play {
             let cellElement = positionElement.children[ 2 ];
             let position = play.positions[ cellElement.id ];
 
-            // Check if the position is found //
-            if ( position && position.cell && position.type !== Position.Type.External ) {
-                // Create an intent for the selected pieces //
-                for ( let selectedUnitId in play.selectedUnits ) {
-                    let unit = play.selectedUnits[ selectedUnitId ];
-                    if ( unit.currentPlayer.id === play.player.id ) {
-                        unit.setTargetIntent( position.cell );
-                    } else {
-                        delete play.selectedUnits[ selectedUnitId ];
-                    }
-                }
-
-                // Rerender the screen //
-                play.rerender();
+            // Create an order for the selected pieces //
+            if ( position && position.type !== Position.Type.External ) {
+                let targetPiece = play.piecesByCell[ position.cellId ];
+                play.giveOrders( function( piece ) {
+                    let isSamePiece = ( piece === targetPiece ); // in such a case, the piece must hold
+                    return isSamePiece ? null : Order.createMove( position.cellX, position.cellY, targetPiece ? targetPiece.unitId : null );
+                } );
             }
 
             // Set the right-click flag //
             play.isRightClick = true;
         }
     }
-    static onMouseDownListener( event, play ) { // The listener for mouse-down events //
-        //console.log( "onMouseDownListener", event, play );
+    static onMouseOverListener( event, play ) { // Hovering a border cell also highlights the internal cell it stands for, on the other side of the map //
+        let positionElement = event.target.closest( "label" );
+        let position = positionElement ? play.positions[ positionElement.getAttribute( "for" ) ] : null;
+        let twinElement = ( position && position.type === Position.Type.Border ) ? document.getElementById( position.cellId ).parentElement : null;
+        if ( play.hoveredTwinElement ) play.hoveredTwinElement.classList.remove( "is-twin-hovered" );
+        if ( twinElement ) twinElement.classList.add( "is-twin-hovered" );
+        play.hoveredTwinElement = twinElement;
+    }
+    static onMouseDownListener( event, play ) { // The listener for mouse-down events: the selection box starts here //
         play.selectionBoxX = event.pageX;
         play.selectionBoxY = event.pageY;
     }
-    static onMouseMoveListener( event, play ) { // The listener for mouse-move events //
-        //document.getElementById( "statsElement" ).textContent = "" + event.pageX + ", " + event.pageY;
+    static onMouseMoveListener( event, play ) { // The listener for mouse-move events: the selection box follows the mouse //
         if ( !play.isRightClick && play.selectionBoxX !== null ) {
-            //console.log( "onMouseMoveListener" );
-
-            // Calculate some selection-box style properties //
+            // Calculate the position and the size of the selection box //
             if ( play.selectionBoxX < event.pageX ) {
                 play.selectionBoxElement.style.left = play.selectionBoxX + "px";
                 play.selectionBoxElement.style.width = ( event.pageX - play.selectionBoxX ) + "px";
@@ -289,593 +576,602 @@ class Play {
                 play.selectionBoxElement.style.height = ( play.selectionBoxY - event.pageY ) + "px";
             }
 
-            // Make the selection-box visible //
+            // Make the selection box visible //
             play.selectionBoxElement.style.visibility = "visible";
-
-            // Set the box-dragging flag //
             if ( !play.isSelectionBoxDragging ) play.isSelectionBoxDragging = true;
         }
     }
-    static onMouseUpListener( event, play ) { // The listener for mouse-up events //
-        //console.log( "onMouseUpListener", event, play );
+    static onMouseUpListener( event, play ) { // The listener for mouse-up events: the pieces inside the selection box are selected //
         if ( !play.isRightClick && play.isSelectionBoxDragging ) {
             // Check if some friendly pieces have been selected or deselected //
             let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
-            let toBeRerendered = false;
-            let selectedUnits = {};
+            let selectedPieces = isSpecialKey ? play.selectedPieces : {}; // without a special key, the new selection replaces the previous one
             let selectionRectangle = play.selectionBoxElement.getBoundingClientRect();
             let elements = document.getElementsByClassName( "is-piece is-friendly" );
             for ( let element of elements ) {
                 let positionElement = element.parentElement;
-                if ( positionElement.classList.contains( Position.Type.Internal) ) {
-                    // Calculate the rectangle info for this element //
+                if ( positionElement.classList.contains( Position.Type.Internal ) ) {
                     let elementRectangle = element.getBoundingClientRect();
                     if ( /* isOverlapping = isHorizontalOverlapping && isVerticalOverlapping */
-                        /* isHorizontalOverlapping = */(selectionRectangle.left < elementRectangle.left + elementRectangle.width*0.77 && elementRectangle.left + elementRectangle.width*0.23 < selectionRectangle.right) && 
+                        /* isHorizontalOverlapping = */(selectionRectangle.left < elementRectangle.left + elementRectangle.width*0.77 && elementRectangle.left + elementRectangle.width*0.23 < selectionRectangle.right) &&
                         /* isVerticalOverlapping = */(selectionRectangle.top < elementRectangle.top + elementRectangle.height*0.77 && elementRectangle.top + elementRectangle.height*0.23 < selectionRectangle.bottom)
                     ) {
                         let selectedUnitId = element.dataset.unitId;
-                        let selectedUnit = play.player.units[ selectedUnitId ];
-                        if ( selectedUnit && selectedUnit.currentPlayer.id === play.player.id ) {
-                            let isAlreadySelected = play.selectedUnits[ selectedUnitId ] != null;
-                            if ( isSpecialKey && isAlreadySelected ) {
-                                delete play.selectedUnits[ selectedUnitId ];
-                            } else if ( isSpecialKey ) {
-                                play.selectedUnits[ selectedUnitId ] = selectedUnit;
+                        let piece = play.pieces[ selectedUnitId ];
+                        if ( piece && piece.isFriendly ) {
+                            if ( selectedPieces[ selectedUnitId ] ) {
+                                delete selectedPieces[ selectedUnitId ];
                             } else {
-                                selectedUnits[ selectedUnitId ] = selectedUnit;
+                                selectedPieces[ selectedUnitId ] = piece;
                             }
-                            toBeRerendered = true;
                         }
                     }
                 }
             }
 
             // Set the selection and rerender //
-            if ( toBeRerendered ) {
-                if ( Object.keys(selectedUnits).length > 0 ) {
-                    play.selectedUnits = selectedUnits;
-                }
-                play.rerender();
-            }
+            play.selectedPieces = selectedPieces;
+            play.rerender();
         }
 
-        // Reset the selection info //
+        // Reset the selection box //
         play.selectionBoxElement.style.visibility = "hidden";
         play.isRightClick = false;
         play.selectionBoxX = null;
         play.selectionBoxY = null;
     }
 
-    // METHODS //
-    getPosition( x, y ) { // Gets the position having the given absolute coordinates //
-        console.assert( Number.isInteger(x) && Number.isInteger(y), "Null argument found on method", this, x, y );
-        // Retrieve the position //
-        let positionId = [x,y].toString();
-        let position = this.positions[ positionId ];
-
-        // If not found, instantiate a new position //
-        if ( !position ) {
-            position = new Position(
-                /*map*/ this.board,
-                /*id*/  positionId,
-                /*x*/   x,
-                /*y*/   y
-            );
-        }
-
-        // Put the position in the board of positions //
-        this.positions[ positionId ] = position;
-
-        // Return the position //
-        return position;
-    }
-    firstRender() { // Renders the empty board on the screen. This only needs to run at the start of the game //
-        // Clear the current board HTML element //
-        this.boardElement.innerHTML = "";
-        this.rows = [];
-        this.positions = {};
+    // RENDERING //
+    firstRender() { // Renders the empty board on the screen //
+        // Remove the previous listeners, if any //
+        if ( this.#listenerAbort ) this.#listenerAbort.abort();
+        this.#listenerAbort = new AbortController();
+        let signal = this.#listenerAbort.signal;
 
         // Instantiate all the positions in the board //
-        let centerX = this.board.centerCoordinates[ 0 ];
-        let centerY = this.board.centerCoordinates[ 1 ];
-        for ( let y = this.board.firstY+this.board.diameter+1; y >= this.board.firstY; --y ) {
-            let row = [];
-            this.rows.push( row );
-            let firstX = this.board.getFirstXPerRow( y );
-            let offset = this.board.getOffsetPerRow( y );
-            let start = firstX - offset; // the start position of this row of cells
-            for ( let x = start; x < start+this.board.outerSquareLength; ++x ) {
-                // Flip //
-                let reframedX = this.board.isFlipped ? y : x;
-                let reframedY = this.board.isFlipped ? x : y;
+        let rows = this.board.createRows();
+        this.positions = {};
+        rows.flat().forEach( function( position ) {
+            this.positions[ position.id ] = position;
+        }, this );
 
-                // Rotate //
-                let rotatedFrame = Compass.rotateByMultipleSextants( reframedX, reframedY, this.board.turnsNumber );
-                reframedX = rotatedFrame[ 0 ];
-                reframedY = rotatedFrame[ 1 ];
-
-                // Translate //
-                reframedX = reframedX + centerX;
-                reframedY = reframedY + centerY;
-
-                // Push the reframed coordinates in the current row //
-                row.push( this.getPosition(reframedX,reframedY) );
-            }
-        }
-        // Get a reference to this class instance //
+        // Include some listeners related to the mouse //
         let play = this;
-
-        // Include some listeners related to the selection box //
         this.boardElement.addEventListener( "mousedown", function( event ) {
             Play.onMouseDownListener( event, play );
             event.preventDefault();
-        }, false );
+        }, { signal: signal } );
+        this.boardElement.addEventListener( "mouseover", function( event ) {
+            Play.onMouseOverListener( event, play );
+        }, { signal: signal } );
         this.boardElement.addEventListener( "mousemove", function( event ) {
             Play.onMouseMoveListener( event, play );
             event.preventDefault();
-        }, false );
+        }, { signal: signal } );
         window.addEventListener( "mouseup", function( event ) {
             Play.onMouseUpListener( event, play );
             event.preventDefault();
-        }, false );
-
-        // Include some listeners related to left-click and right-click events //
+        }, { signal: signal } );
         this.boardElement.addEventListener( "click", function( event ) {
             Play.onClickListener( event, play );
             event.preventDefault();
-        }, false );
+        }, { signal: signal } );
         this.boardElement.addEventListener( "contextmenu", function( event ) {
             Play.onContextMenuListener( event, play );
             event.preventDefault();
-        }, false );
-        /*this.boardElement.addEventListener( "mouseover", function( event ) {
-            // DO NOTHING //
-        }, false );
-        this.boardElement.addEventListener( "mouseout", function( event ) {
-            // DO NOTHING //
-        }, false );*/
+        }, { signal: signal } );
 
+        // Put the board and the selection box on the screen //
+        this.selectionBoxElement = document.createElement( "div" );
+        this.selectionBoxElement.classList.add( "is-selection-box" );
+        this.boardElement.replaceChildren( this.selectionBoxElement, createBoardElement( rows, this.showCoords ) );
 
-        // Include an HTML board //
-        let boardElement = document.createElement( "div" );
-        boardElement.classList.add( "is-board" );
-
-        // Loop over the rows //
-        this.rows.forEach( function(row, rowNumber) {
-            // Instantiate a span for the current row //
-            let rowElement = document.createElement( "span" );
-            rowElement.classList.add( "is-row" );
-            row.forEach( function(position, indexNumber) {
-                // Retrieve the related cell //
-                let cell = position.cell;
-
-                // Instantiate a label for the current position //
-                let positionElement = document.createElement( "label" );
-                positionElement.setAttribute( "for", position.id );
-                positionElement.classList.add( position.type );
-
-                // Instantiate a span for the related intent //
-                let stepElement = document.createElement( "span" );
-
-                // Instantiate a span for the related piece //
-                let unitElement = document.createElement( "span" );
-
-                // Include a few listeners //
-                unitElement.addEventListener( "animationend", function( event ) {
-                    if ( event.animationName !== "breath-animation" ) {
-                        let className = event.animationName.replace( "-animation", "" );
-                        unitElement.classList.remove( className );
-                        event.preventDefault();
-                    }
-                }, false );
-                stepElement.addEventListener( "animationend", function( event ) {
-                    let className = event.animationName.replace( "-animation", "" );
-                    stepElement.classList.remove( className );
-                    event.preventDefault();
-                }, false );
-
-                // Instantiate a span for the related cell //
-                let cellElement = document.createElement( "span" );
-                cellElement.dataset.x = position.x;
-                cellElement.dataset.y = position.y;
-                cellElement.dataset.cellId = position.cell.id;
-                cellElement.id = position.id;
-                cellElement.classList.add( "is-cell" );
-
-                cellElement.textContent = position.value;
-
-                // Render the elements //
-                positionElement.appendChild( stepElement );
-                positionElement.appendChild( unitElement );
-                positionElement.appendChild( cellElement );
-                rowElement.appendChild( positionElement );
-            } );
-
-            // Render the current row //
-            boardElement.appendChild( rowElement );
-        } );
-
-        // Create the selection box, that sits invisibly behind the board //
-        play.selectionBoxElement = document.createElement( "div" );
-        play.selectionBoxElement.classList.add( "is-selection-box" );
-
-        // Append the new elements //
-        play.boardElement.append( play.selectionBoxElement );
-        play.boardElement.append( boardElement );
-
-        // Rerender the screen to include piece colors and other info //
         this.rerender( true );
     }
-    rerender( isNewRound ) { // Changes the relevant elements of the current screen //
-        // REMARK: the isNewRound boolean will execute a full rerender of the entire board. You can freely invoke it multiple times even within a single round //
-        // Retrieve some useful variables //
-        let targetedUnits = this.getTargetedUnits();
 
-        // Loop over the positions //
+    rerender( isNewRound ) { // Changes the relevant elements of the current screen //
         for ( let positionId in this.positions ) {
-            // Retrieve some useful variables //
             let position = this.positions[ positionId ];
-            let cell = position.cell;
             let htmlPosition = document.getElementById( position.id );
             let positionElement = htmlPosition.parentElement;
             let stepElement = positionElement.children[ 0 ];
             let unitElement = positionElement.children[ 1 ];
-            let cellElement = positionElement.children [ 2 ];
+            let cellElement = positionElement.children[ 2 ];
 
-            // Find if the position is visible by the current player //
-            let isVisible = this.player.getPlayerVisibleCellsMap()[ cell.id ] || this.parentGame.cheats[ Game.Cheat.NoFogOfWar ];
+            let isVisible = this.visibleCells[ position.cellId ] || this.cheats.NoFogOfWar;
 
-            // Check if this is a new round //
+            // Update the cell, and clear it if there is nothing inside //
             if ( isNewRound ) {
-                // If empty, reset any style related to pieces or intents //
-                if ( !cell.currentUnit ) {
+                let isDiscovered = position.renderType( positionElement );
+                if ( isDiscovered ) playAnimation( cellElement, "anim-discovered" );
+                let piece = this.piecesByCell[ position.cellId ];
+                if ( !piece || unitElement.classList.contains( "is-ghost" ) ) {
                     unitElement.textContent = "";
                     unitElement.removeAttribute( "data-unit-id" );
                     unitElement.className = "";
-                    stepElement.classList = "";
+                    stepElement.className = "";
                 }
-                cellElement.classList.remove( "was-contested" );
 
-                // If the current player visited this position in the past, style the position accordingly //
-                if ( cell.visitingPlayers[this.player.id] && !cellElement.classList.contains("was-visited") ) {
+                if ( this.visitedCells[ position.cellId ] && !cellElement.classList.contains("was-visited") ) {
                     cellElement.classList.add( "was-visited" );
                 }
-
-                // If visible, apply the appropriate style; otherwise, remove it //
                 if ( isVisible ) {
-                    // Style the current position as visible //
                     if ( !cellElement.classList.contains("is-visible") ) cellElement.classList.add( "is-visible" );
                 } else {
-                    // Otherwise, style the current position as not visible //
                     if ( cellElement.classList.contains("is-visible") ) cellElement.classList.remove( "is-visible" );
                 }
+                positionElement.classList.toggle( "is-fog-edge", !isVisible && position.isFogEdge( this.visibleCells ) );
             }
 
-            // Check if the position is visible by the current player //
             if ( isVisible && (position.type === Position.Type.Internal || position.type === Position.Type.Border) ) {
-                // Check if the position has a piece within //
-                if ( cell.currentUnit ) {
-                    let unit = cell.currentUnit;
-
-                    // Check if this is a new round //
+                let piece = this.piecesByCell[ position.cellId ];
+                if ( piece ) {
+                    // Show who this piece is, and whose it is //
                     if ( isNewRound ) {
-                        // Include the unit ID in the position, to track the movement of the visible pieces //
-                        unitElement.textContent = unit.id;
-                        unitElement.dataset.unitId = unit.id;
+                        unitElement.textContent = piece.unitId;
+                        unitElement.dataset.unitId = piece.unitId;
                         unitElement.classList.add( "is-piece" );
-                        unitElement.classList.remove( "was-denied" );
 
-                        // Style the position to denote that there is a friendly or an enemy piece within //
-                        if ( unit.currentPlayer.id === this.player.id ) {
-                            if ( !unitElement.classList.contains("is-friendly") ) unitElement.classList.add( "is-friendly" );
-                            if (  unitElement.classList.contains("is-hostile")  ) unitElement.classList.remove( "is-hostile" );
-                        } else {
-                            if ( !unitElement.classList.contains("is-hostile")  ) unitElement.classList.add( "is-hostile" );
-                            if (  unitElement.classList.contains("is-friendly") ) unitElement.classList.remove( "is-friendly" );
-                        }
-                        if ( this.parentGame.cheats[Game.Cheat.ShowColors] ) {
-                            unitElement.classList.remove( "is-blue" );
-                            unitElement.classList.remove( "is-red" );
-                            unitElement.classList.remove( "is-green" );
-                            if ( unit.currentPlayer.id === "p1" ) unitElement.classList.add( "is-blue" );
-                            if ( unit.currentPlayer.id === "p2" ) unitElement.classList.add( "is-red" );
-                            if ( unit.currentPlayer.id === "p3" ) unitElement.classList.add( "is-green" );
-                        }
+                        // The faction decides the look of the piece, while is-friendly decides if it can be selected //
+                        setFactionClass( unitElement, piece.faction );
+                        unitElement.classList.toggle( "is-friendly", piece.isFriendly );
                     }
 
-                    // Check if the piece within this position is currently selected //
-                    if ( this.selectedUnits[unit.id] && unit.currentPlayer.id === this.player.id ) {
-                        // Style the position accordingly //
-                        if ( !unitElement.classList.contains("is-selected") && !this.parentGame.cheats[Game.Cheat.ShowColors] ) unitElement.classList.add( "is-selected" );
+                    // Show if it is selected //
+                    if ( this.selectedPieces[ piece.unitId ] && piece.isFriendly ) {
+                        unitElement.classList.add( "is-selected" );
                     } else {
-                        if ( unitElement.classList.contains("is-selected") ) unitElement.classList.remove( "is-selected" );
+                        unitElement.classList.remove( "is-selected" );
                     }
 
-                    // Check if the piece within this position is currently targeted //
-                    if ( targetedUnits[unit.id] && unit.currentPlayer.id !== this.player.id ) {
-                        // Style the position accordingly //
-                        if ( !unitElement.classList.contains("is-targeted") && !this.parentGame.cheats[Game.Cheat.ShowColors] ) unitElement.classList.add( "is-targeted" );
-                    } else {
-                        if ( unitElement.classList.contains("is-targeted") ) unitElement.classList.remove( "is-targeted" );
+                    // Show its arrow. The player knows what its own pieces are about to do. For any other piece, the arrow shows what it has just done //
+                    let displayDir = piece.isFriendly ? piece.nextDirection : piece.currentIntentDirection;
+                    let showIntent = piece.isFriendly || this.cheats.ShowIntents;
+                    let arrowDir = null;
+                    if ( showIntent && displayDir && displayDir !== StepDirection.North ) {
+                        arrowDir = displayDir;
+                    } else if ( !showIntent ) {
+                        let event = this.eventsByUnit[ piece.unitId ];
+                        if ( event && event.direction && event.direction !== StepDirection.North ) {
+                            arrowDir = event.direction;
+                        }
                     }
+                    setArrow( stepElement, arrowDir );
 
-                    // Check if this is a new round //
+                    // Show what has just happened to it //
                     if ( isNewRound ) {
-                        // Add a visual effect in case the previous intent was denied //
-                        if ( unit.previousIntent && unit.previousIntent.outcome === Intent.Outcome.Denied ) {
-                            if ( unit.previousIntent.player.id !== unit.currentPlayer.id ) {
-                                if ( !unitElement.classList.contains("was-converted") ) unitElement.classList.add( "was-converted" );
-                                if (  unitElement.classList.contains("was-denied")    ) unitElement.classList.remove( "was-denied" );
-                            } else {
-                                if ( !unitElement.classList.contains("was-denied")    ) unitElement.classList.add( "was-denied" );
+                        if ( this.spottedUnitIds[ piece.unitId ] ) playSpottedAnimation( piece.faction, cellElement );
+                        let event = this.eventsByUnit[ piece.unitId ];
+                        if ( event ) {
+                            playEventAnimation( event.eventType, event.direction, piece.faction, event.previousFaction, unitElement, stepElement );
 
-                                // Show the contested position as contested //
-                                let contestedCell = unit.previousIntent.step.nextCell;
-                                if ( !contestedCell.currentUnit ) {
-                                    let contestedPositionElements = document.querySelectorAll( "[data-cell-id='" + contestedCell.id + "']" );
-                                    if ( contestedPositionElements.length > 0 ) contestedPositionElements[ 0 ].classList.add( "was-contested" );
-                                }
-                            }
-                        } else if ( unit.previousIntent && unit.previousIntent.outcome === Intent.Outcome.Granted ) {
-                            if ( unitElement.classList.contains("was-denied") ) unitElement.classList.remove( "was-denied" );
-                            if ( unit.previousIntent.hasMoved ) {
-                                unitElement.classList.add( "translate-" + unit.previousIntent.step.direction );
+                            // Highlight the contested cell, if it is empty //
+                            if ( GameEvent.isDenied( event.eventType ) ) {
+                                let contestedCellId = getCanonicalCoords( event.toX, event.toY, this.board.length, this.board.shape ).toString();
+                                if ( !this.piecesByCell[ contestedCellId ] ) playContestedAnimation( contestedCellId );
                             }
                         }
-                    }
-
-                    // If the cheat is on, show the current enemy intents to the current player //
-                    if ( unit.currentIntent && (unit.currentPlayer.id === this.player.id || this.parentGame.cheats[Game.Cheat.ShowIntents]) ) {
-                        if ( unit.currentIntent.step.direction !== Step.Direction.North ) {
-                            stepElement.classList = "is-step-" + unit.currentIntent.step.direction;
-                            if ( isNewRound && unit.previousIntent && unit.previousIntent.hasMoved ) {
-                                stepElement.classList.add( "translate-" + unit.previousIntent.step.direction );
-                            } else {
-                                stepElement.classList.add( "is-step-rotating-animation" );
-                            }
-                        } else {
-                            stepElement.classList = "";
-                        }
-                    } else if ( unit.previousIntent ) {
-                        if ( unit.previousIntent.step.direction !== Step.Direction.North ) {
-                            stepElement.classList = "is-step-" + unit.previousIntent.step.direction;
-                            stepElement.classList.add( "is-step-rotating-animation" );
-                        } else {
-                            stepElement.classList = "";
-                        }
-                    } else {
-                        stepElement.classList = "";
                     }
                 }
-            } else if ( !isVisible ) {
-                unitElement.textContent = "";
-                unitElement.removeAttribute( "data-unit-id" );
-                unitElement.classList = "";
-                stepElement.classList = "";
+            } else if ( isNewRound && !isVisible ) {
+                // Show the ghosts: units that are not visible, but the player knows something about them //
+                let lostEvent = this.lostPieces[ position.cellId ];
+                let ghostUnitId = this.neutralGhosts[ position.cellId ];
+                if ( lostEvent ) {
+                    renderGhost( lostEvent.unitId, lostEvent.unitId, lostEvent.newFaction, unitElement, stepElement );
+                    playEventAnimation( lostEvent.eventType, lostEvent.direction, lostEvent.newFaction, lostEvent.previousFaction, unitElement, stepElement );
+                } else if ( ghostUnitId ) {
+                    renderGhost( ghostUnitId, ghostUnitId, Faction.Neutral, unitElement, stepElement );
+                }
             }
         }
     }
-    setAutomaticPlay( statsElement, timeElement, playToggleButtonElement ) {
+
+    // ORDERS //
+    submitCommands() { // Sends the next step of each piece to the server. The pieces without a command will hold //
+        if ( !this.playerId || !this.connection || this.isGameOverForPlayer || this.isWaitingForServer ) return; // the game has not started yet, or there is no server, or the game is over, or the last round is not resolved yet
+
+        // Create one command for each piece that is about to move //
+        let commands = [];
+        for ( let unitId in this.orders ) {
+            let piece = this.pieces[ unitId ];
+            let order = this.orders[ unitId ];
+            if ( piece.nextDirection ) {
+                let increment = directionIncrements[ piece.nextDirection ];
+                if ( order.type === Order.Type.March ) {
+                    commands.push( new Command( unitId, "March", null, null, increment[0], increment[1] ) );
+                } else {
+                    commands.push( new Command( unitId, "Move", piece.x + increment[0], piece.y + increment[1] ) );
+                }
+                order.direction = piece.nextDirection;
+            }
+        }
+
+        // Send all of them //
+        this.sendMessage({
+            type: "SubmitCommands",
+            roundNumber: this.roundNumber,
+            commands: commands
+        });
+    }
+    resign() { // Gives up. The server lets a computer player take the place of this player //
+        if ( !this.playerId || !this.connection || this.isGameOverForPlayer ) return;
+        this.stopAutomaticPlay();
+        this.sendMessage( { type: "Resign" } );
+    }
+    giveOrders( getOrder ) { // Gives a new standing order to each selected piece. The argument is a function that gets a piece and returns its order, or null to hold //
+        console.assert( getOrder, "Null argument found on method", this, getOrder );
+        for ( let unitId in this.selectedPieces ) {
+            let order = getOrder( this.selectedPieces[ unitId ] );
+            if ( order ) {
+                this.orders[ unitId ] = order;
+            } else {
+                delete this.orders[ unitId ];
+            }
+        }
+        this.planOrders();
+        this.memory.save( this.orders, this.neutralGhosts );
+        this.rerender();
+    }
+    updateOrders() { // Updates the standing orders according to what happened during the last round //
+        // A captured piece inherits the order of its attacker. If it was the target of that order, then it marches in the same direction //
+        for ( let i = 0; i < this.events.length; ++i ) {
+            let event = this.events[ i ];
+            let piece = this.pieces[ event.unitId ];
+            if ( event.eventType === GameEvent.Type.Converted && piece && piece.isFriendly ) {
+                let attackerOrder = this.orders[ event.attackerUnitId ];
+                let hasOtherTarget = attackerOrder && attackerOrder.type === Order.Type.Move && attackerOrder.targetUnitId !== piece.unitId && !( attackerOrder.targetX === piece.x && attackerOrder.targetY === piece.y );
+                this.orders[ piece.unitId ] = hasOtherTarget ? Order.createMove( attackerOrder.targetX, attackerOrder.targetY, attackerOrder.targetUnitId ) : Order.createMarch( event.direction );
+            }
+        }
+
+        // Update all the other orders //
+        for ( let unitId in this.orders ) {
+            let piece = this.pieces[ unitId ];
+            let order = this.orders[ unitId ];
+            if ( !piece || !piece.isFriendly ) {
+                // This piece has been lost //
+                delete this.orders[ unitId ];
+            } else if ( order.type === Order.Type.Move ) {
+                // Follow the target unit. If it is not visible anymore, go where it was seen the last time and follow whoever is there //
+                let targetPiece = this.pieces[ order.targetUnitId ] || this.piecesByCell[ [order.targetX,order.targetY].toString() ];
+                if ( targetPiece && targetPiece !== piece ) {
+                    order.targetX = targetPiece.x;
+                    order.targetY = targetPiece.y;
+                    order.targetUnitId = targetPiece.unitId;
+                } else {
+                    order.targetUnitId = null;
+                }
+
+                // Once the target is reached, keep marching in the same direction. Holes cannot be reached, so they only give a direction //
+                let isReached = ( piece.x === order.targetX && piece.y === order.targetY );
+                let isHole = this.holeCells[ [order.targetX,order.targetY].toString() ];
+                if ( order.direction && (isReached || isHole) ) {
+                    this.orders[ unitId ] = Order.createMarch( order.direction );
+                }
+            }
+        }
+    }
+    planOrders() { // Decides the next step of each friendly piece //
+        // Find where each piece is going //
+        let travellers = [];
+        for ( let unitId in this.orders ) {
+            let piece = this.pieces[ unitId ];
+            let order = this.orders[ unitId ];
+            let targetX = order.targetX;
+            let targetY = order.targetY;
+            let canShareCell = false;
+            if ( order.type === Order.Type.March ) {
+                /* The target of a marching piece is the next cell */
+                targetX = piece.x + directionIncrements[ order.direction ][ 0 ];
+                targetY = piece.y + directionIncrements[ order.direction ][ 1 ];
+
+                /* Many marching pieces can attack the same target together, because that is what the player asked for */
+                let targetPiece = this.piecesByCell[ getCanonicalCoords( targetX, targetY, this.board.length, this.board.shape ).toString() ];
+                canShareCell = !!targetPiece && !targetPiece.isFriendly;
+            }
+            travellers.push( { unitId: unitId, x: piece.x, y: piece.y, targetX: targetX, targetY: targetY, canShareCell: canShareCell } );
+        }
+
+        // Move all of them without letting them block each other //
+        let unitIdToDirection = Pathfinder.getNextDirections( travellers, this.board );
+        for ( let unitId in this.pieces ) {
+            this.pieces[ unitId ].nextDirection = unitIdToDirection[ unitId ] || null;
+        }
+    }
+
+    // AUTOMATIC PLAY //
+    setAutomaticPlay( intervalMs ) { // Starts the automatic play, or stops it if it is already running //
+        if ( this.isGameOverForPlayer || !this.connection ) return;
         if ( !this.automaticPlay ) {
-            let currentPlay = this;
-            this.automaticPlay = setInterval( function() {
-                currentPlay.renderNextRound();
-                statsElement.innerText = currentPlay.getStatsLabel();
-                timeElement.innerText = currentPlay.getTimeLabel();
-            }, /*microseconds*/2000 );
-            //playToggleButtonElement.value = "⏸";
+            let play = this;
+            let speed = ( intervalMs !== undefined ) ? intervalMs : ( this.autoPlaySpeed || 2000 );
+            if ( speed <= 0 ) {
+                // Play as fast as possible: each round starts as soon as the previous one is over //
+                let step = function() {
+                    if ( !play.automaticPlay ) return;
+                    play.submitCommands();
+                    if ( play.automaticPlay ) play.automaticPlay = setTimeout( step, 0 ); // the game may have ended in the meanwhile
+                };
+                play.automaticPlay = setTimeout( step, 0 );
+            } else {
+                this.automaticPlay = setInterval( function() {
+                    play.submitCommands();
+                }, speed );
+            }
+            this.playToggleButtonElement.value = "Pause ⏸";
+            this.playToggleButtonElement.classList.add( "is-playing" );
         } else {
-            clearInterval( this.automaticPlay );
-            this.automaticPlay = null;
-            //playToggleButtonElement.value = "▶️";
+            this.stopAutomaticPlay();
         }
     }
-    renderNextRound() { // Plays the next round and rerenders the screen accordingly //
-        // Play the next round //
-        this.parentGame.playNextRound();
+    stopAutomaticPlay() { // Stops the automatic play, if it is running //
+        clearInterval( this.automaticPlay );
+        clearTimeout( this.automaticPlay );
+        this.automaticPlay = null;
+        this.playToggleButtonElement.value = "Play ▶";
+        this.playToggleButtonElement.classList.remove( "is-playing" );
+    }
 
-        // Remove any enemy pieces from the selection //
-        let selectedEnemyUnitIds = [];
-        for ( let selectedUnitId in this.selectedUnits ) {
-            let selectedUnit = this.selectedUnits[ selectedUnitId ];
-            if ( selectedUnit.currentPlayer.id !== this.player.id ) {
-                selectedEnemyUnitIds.push( selectedUnitId );
+    // HEADER //
+    getStatsLabel() { // Gets the text that tells how the player is doing //
+        let stats = this.playerStats;
+        if ( !stats ) return "";
+        return "Stats: you own " + stats.playerUnitCount + " total piece(s) out of " + stats.totalUnitCount;
+    }
+    getTimeLabel() { // Gets the text that tells the number of the round //
+        return "Round " + Math.max( 1, this.roundNumber );
+    }
+
+    // SELECTED PIECES //
+    selectFirstPiece() { // Selects the first friendly piece, so that the game can be played with the keyboard straightaway //
+        let firstPiece = Object.values( this.pieces ).find( function( piece ) { return piece.isFriendly; } );
+        this.selectedPieces = {};
+        if ( firstPiece ) this.selectedPieces[ firstPiece.unitId ] = firstPiece;
+    }
+    unselectAllPieces() { // Clears the selection //
+        this.selectedPieces = {};
+        this.rerender();
+    }
+    selectAllPieces() { // Selects all the friendly pieces //
+        this.selectedPieces = {};
+        for ( let unitId in this.pieces ) {
+            let piece = this.pieces[ unitId ];
+            if ( piece.isFriendly ) {
+                this.selectedPieces[ unitId ] = piece;
             }
         }
+        this.rerender();
+    }
+    setHoldCommands() { // Puts every selected piece on hold //
+        this.giveOrders( function( piece ) { return null; } );
+    }
+    areAllSelectedOnHold() { // Checks if there are some selected pieces and all of them are on hold //
         let play = this;
-        selectedEnemyUnitIds.forEach( function( selectedEnemyUnitId, index ) {
-            delete play.selectedUnits[ selectedEnemyUnitId ];
+        let selectedUnitIds = Object.keys( this.selectedPieces );
+        return selectedUnitIds.length > 0 && selectedUnitIds.every( function( unitId ) { return !play.orders[ unitId ]; } );
+    }
+    rotateCommands( rotate, directionFromHold ) { // Rotates the direction of every selected piece //
+        console.assert( rotate && directionFromHold, "Null argument found on method", this, rotate, directionFromHold );
+        /* When all the selected pieces are on hold, they all start marching in the same direction */
+        let play = this;
+        let areAllOnHold = this.areAllSelectedOnHold();
+        this.giveOrders( function( piece ) {
+            let order = play.orders[ piece.unitId ];
+            let direction = piece.nextDirection || ( order && order.direction ) || StepDirection.NorthEast;
+            return Order.createMarch( areAllOnHold ? directionFromHold : rotate( direction ) );
         } );
-
-        // Include more pieces in the selection //
-        for ( let unitId in this.player.units ) {
-            let unit = this.player.units[ unitId ];
-            if ( unit.convertedByIntent && unit.convertedByIntent.parentRound.roundNumber === this.parentGame.roundCounter - 1 && this.selectedUnits[unit.convertedByIntent.unit.id] ) {
-                this.selectedUnits[ unitId ] = unit;
-            }
-        }
-
-        // Rerender the screen //
-        this.rerender( true );
-
-        // Show a message to the player if the game is over or the player has been defeated //
-        if ( !this.isGameOverForPlayer && (this.player.status !== Player.Status.Playing) ) {
-            this.isGameOverForPlayer = true;
-            let alertMessage = this.player.status === Player.Status.Defeated ? "You have been defeated" : "You are victorious! The game is over";
-            window.alert( alertMessage );
-        }
     }
-    renderPreviousRound() { // Rollbacks the previous round and rerenders the screen accordingly //
-        //TODO add logic to go back to the previous round
+    rotateCommandsCCW() { // Rotates the direction of every selected piece in anti-clockwise order //
+        this.rotateCommands( rotateDirectionCCW, StepDirection.NorthWest );
     }
-    addCheat( cheat ) { // Adds a cheat on this game //
-        console.assert( cheat, "Null argument on method", this, cheat );
-        this.parentGame.cheats[ cheat ] = true; //TODO rework cheats
-        this.rerender( true );
-    }
-    getStatsLabel() { // Gets the label with some player stats, to be shown on the screen //
-        return "Stats: you own " + this.player.getTotalUnits() + " total piece(s) out of " + this.parentGame.getTotalUnits() + ((this.player.status === Player.Status.Defeated) ? ". You lost!" : (this.player.status === Player.Status.Victorious) ? ". YOU WON!" : "");
-    }
-    getTimeLabel() { // Gets the label with some time stats, to be shown on the screen //
-        return "" + Math.max( 1, this.parentGame.roundCounter ) + " second(s) elapsed";
-    }
-    selectAllUnits() { // Selects all the friendly pieces of the player //
-        this.selectedUnits = {};
-        for ( let unitId in this.player.units ) {
-            this.selectedUnits[ unitId ] = this.player.units[ unitId ];
-        }
-        this.rerender();
-    }
-    setHoldIntents() { // Sets a HOLD intent for all the selected pieces of the player //
-        for ( let unitId in this.selectedUnits ) {
-            let unit = this.selectedUnits[ unitId ];
-            if ( unit.currentPlayer.id === this.player.id ) {
-                unit.setHoldIntent();
-            } else {
-                delete this.selectedUnits[ unitId ];
-            }
-        }
-        this.rerender();
-    }
-    rotateIntentsAnticlockWise() { // Rotates all the intents of player's selected pieces in anti-clockwise order //
-        for ( let unitId in this.selectedUnits ) {
-            let unit = this.selectedUnits[ unitId ];
-            if ( unit.currentPlayer.id === this.player.id ) {
-                if ( unit.currentIntent ) unit.currentIntent.rotateAnticlockWise();
-            } else {
-                delete this.selectedUnits[ unitId ];
-            }
-        }
-        this.rerender();
-    }
-    rotateIntentsClockWise() { // Rotates all the intents of player's selected pieces in clockwise order //
-        for ( let unitId in this.selectedUnits ) {
-            let unit = this.selectedUnits[ unitId ];
-            if ( unit.currentPlayer.id === this.player.id ) {
-                if ( unit.currentIntent ) unit.currentIntent.rotateClockWise();
-            } else {
-                delete this.selectedUnits[ unitId ];
-            }
-        }
-        this.rerender();
-    }
-    getTargetedUnits() {
-        let targetedUnits = {};
-        for ( let unitId in this.player.units ) {
-            let unit = this.player.units[ unitId ];
-            let intent = unit.currentIntent;
-            if ( intent && intent.outcome === Intent.Outcome.Pending && intent.targetUnit ) {
-                targetedUnits[ intent.targetUnit.id ] = intent.targetUnit;
-            }
-        }
-        return targetedUnits;
-    }
-    flipBoard() { // Re-renders the board after flipping the x and the y coordinates //
-        this.board.flip();
-        this.firstRender(); //TODO the arrow of the intents is pointing in the wrong direction
-    }
-    turnBoardClockwise() { // Re-renders the board after rotating it by 60 degrees clockwise
-        this.board.turnClockwise();
-        this.firstRender(); //TODO the arrow of the intents is pointing in the wrong direction
-    }
-    turnBoardAntiClockwise() { // Re-renders the board after rotating it by 60 degrees anti-clockwise
-        this.board.turnAntiClockwise();
-        this.firstRender(); //TODO the arrow of the intents is pointing in the wrong direction
-    }
-    translateBoardCenterTo( x, y ) {
-        this.board.translateCenterTo( x, y );
-        this.firstRender();
+    rotateCommandsCW() { // Rotates the direction of every selected piece in clockwise order //
+        this.rotateCommands( rotateDirectionCW, StepDirection.NorthEast );
     }
 }
 
+// WINDOW //
 
+let play; // the game of this page. It can be inspected from the console of the browser
 
-/* WINDOW */
+const obsoleteParameters = [ "players", "names", "length", "shape", "dof", "pattern", "unknownHoles", "mirroredViews", "speed", "cheats", "record", "seed" ]; // parameters that belong to the server
 
-let play;
+function getURLWithParameters( nameToValue ) { // Gets the URL of this page with some different parameters. A null value removes the parameter //
+    console.assert( nameToValue, "Null argument found on function", nameToValue );
+    let params = { ...Object.fromEntries( new URLSearchParams( window.location.search ) ), ...nameToValue };
+    for ( let name in params ) {
+        if ( params[ name ] === null || obsoleteParameters.includes( name ) ) delete params[ name ];
+    }
+    return window.location.pathname + getSearch( params );
+}
+
+function contactServer( server, canOpenPage, onOpen, onFail ) { // Contacts a server. If it is the one of this browser, its page can be opened when needed. In case of failure, the reason is given //
+    console.assert( server && onOpen && onFail, "Null argument found on function", server, onOpen, onFail );
+    openConnection( server, onOpen, function() {
+        if ( server !== LocalConnection.ADDRESS ) {
+            onFail( "There is no answer from " + server );
+        } else if ( !canOpenPage ) {
+            onFail( "The server is not running, so its games are gone. Connect to start it again" );
+        } else if ( !window.open( "server_cli.html", "_blank" ) ) {
+            onFail( "The browser has blocked the page of the server: please allow pop-ups, or open server_cli.html in another tab" );
+        } else {
+            LocalConnection.open( 10000, onOpen, function() {
+                onFail( "The server is not answering" );
+            } );
+        }
+    } );
+}
+
+function getPlayerName() { // Gets the name chosen by the player in the past. It is null if the player has never been asked, and empty if the player does not want any //
+    try {
+        return window.localStorage.getItem( "minrts:name" );
+    } catch ( e ) {
+        return ""; /* the storage is forbidden */
+    }
+}
+function setPlayerName( name ) { // Remembers the name chosen by the player, for all the next games //
+    console.assert( typeof name === "string", "Invalid argument found on function", name );
+    try {
+        window.localStorage.setItem( "minrts:name", name );
+    } catch ( e ) {
+        /* The storage is forbidden: the name is valid for this game only */
+    }
+}
 
 window.onload = function() {
-    // Retrieve the relevant HTML elements //
-    const boardElement               = document.getElementById( "boardElement" );
-    const playToggleButtonElement    = document.getElementById( "playToggleButtonElement" );
-    const statsElement               = document.getElementById( "statsElement" );
-    const timeElement                = document.getElementById( "timeElement" );
-    const tipsButtonElement          = document.getElementById( "tipsButtonElement" );
+    // Find the elements of the page //
+    const boardElement            = document.getElementById( "boardElement" );
+    const playToggleButtonElement = document.getElementById( "playToggleButtonElement" );
+    const statsElement            = document.getElementById( "statsElement" );
+    const timeElement             = document.getElementById( "timeElement" );
+    const recElement              = document.getElementById( "recElement" );
+    const replayButtonElement     = document.getElementById( "replayButtonElement" );
+    const resignButtonElement     = document.getElementById( "resignButtonElement" );
+    const newGameButtonElement    = document.getElementById( "newGameButtonElement" );
+    const tipsButtonElement       = document.getElementById( "tipsButtonElement" );
+    const serverFormElement       = document.getElementById( "serverFormElement" );
+    const nameElement             = document.getElementById( "nameElement" );
+    const serverElement           = document.getElementById( "serverElement" );
+    const gameIdElement           = document.getElementById( "gameIdElement" );
+    const connectButtonElement    = document.getElementById( "connectButtonElement" );
+    const noticeElement           = document.getElementById( "noticeElement" );
 
-    // Instantiate the play //
-    const myself      = new Player( "Myself", Player.Type.Human );
-    const enemy1      = new Player( "Enemy1", Player.Type.Aggressive );
-    const enemy2      = new Player( "Enemy2", Player.Type.Fugitive );
-    const currentPlay = new Play( boardElement, new Game([myself,enemy1,enemy2]), myself );
-    statsElement.innerText = currentPlay.getStatsLabel();
-    timeElement.innerText  = currentPlay.getTimeLabel();
-
+    // Prepare the game //
+    const params = new URLSearchParams( window.location.search );
+    const currentPlay = new Play( boardElement, statsElement, timeElement, recElement, playToggleButtonElement, replayButtonElement, resignButtonElement );
     play = currentPlay;
+    currentPlay.showCoords = ( params.get( "showCoords" ) === "true" );
 
-    // Add some listeners //
-    playToggleButtonElement.addEventListener( "click", function( event ) {
-        currentPlay.setAutomaticPlay( statsElement, timeElement, playToggleButtonElement );
-    }, false );
-    tipsButtonElement.addEventListener( "click", function( event ) {
-        let tips = "BASIC INSTRUCTIONS:";
-        tips += "\r\n• To win the game, use your light-blue pieces to capture all the enemy orange pieces. Each piece has its own unique name and field-of-view.";
-        tips += "\r\n• First step: select some pieces of yours by dragging a box on the map. The selected pieces will become blue.";
-        tips += "\r\n• Second step: right-click anywhere on the map to set a direction. An arrow will appear above the selected pieces.";
-        tips += "\r\n• By default, the game is on pause. Use the button ⏯ to start the game.";
-        tips += "\r\n• Right-click on some enemy piece to chase it: the attacked enemy piece will become red. Beware: the enemy piece may decide to flee or to counter-attack!";
-        tips += "\r\n";
-        tips += "\r\nADVANCED INSTRUCTIONS:";
-        tips += "\r\n• If you right-click a friendly or enemy piece on the map, your selected pieces will start following it.";
-        tips += "\r\n• When an action is not realizable for some reason, the faulty pieces will get blocked and will flicker briefly.";
-        tips += "\r\n• Use CTRL and your mouse to select/deselect multiple pieces. Use CTRL+A to select all your pieces at once.";
-        tips += "\r\n• Use the arrow keys of your keyboard to rotate (clockwise / anti-clockwise) the direction of your selected pieces.";
-        tips += "\r\n• The map does not have borders: when some piece reaches an end, it is immediately teleported to the opposite side.";
-        tips += "\r\n• Press H to manully move the time forward by one second.";
-        window.alert( tips );
-    }, false );
+    function showServerForm( server, gameId, notice ) { // Asks the player which server to use //
+        serverElement.value = ( server && server !== LocalConnection.ADDRESS ) ? server : "";
+        gameIdElement.value = gameId || "";
+        nameElement.value = getPlayerName() || "";
+        noticeElement.innerText = notice || "";
+        connectButtonElement.disabled = false;
+        serverFormElement.hidden = false;
+        connectButtonElement.focus();
+    }
 
-    document.onkeydown = function(event) {
-        let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
-        switch( event.key ) {
-            case "p":
-            case "P":
-                currentPlay.setAutomaticPlay( statsElement, timeElement, playToggleButtonElement );
-                break;
-            case "h":
-            case "H":
-                currentPlay.renderNextRound();
-                statsElement.innerText = currentPlay.getStatsLabel();
-                timeElement.innerText  = currentPlay.getTimeLabel();
-                break;
-            case "a":
-            case "A":
-                if ( isSpecialKey ) { // CTRL+A is used to select all the pieces
-                    currentPlay.selectAllUnits();
+    function connect( server, gameId, name, canOpenPage ) { // Joins a game on some server, or starts a new one if there is no ID //
+        connectButtonElement.disabled = true;
+        noticeElement.innerText = "Connecting…";
+        contactServer( server, canOpenPage, function( connection ) {
+            currentPlay.onStartFailed = function( reason ) {
+                showServerForm( server, null, reason );
+            };
+            currentPlay.onGameInit = function( message ) {
+                // Write the identity of the game in the URL, so that refreshing the page resumes it //
+                try {
+                    window.history.replaceState( null, "", getURLWithParameters( { server: server, gameId: message.gameId } ) );
+                } catch ( e ) {
+                    console.warn( "This game cannot be resumed after refreshing the page (" + e.message + ")" );
                 }
-                break;
-            case "z":
-            case "Z":
-                if ( isSpecialKey ) { // CTRL+Z is used to select all the pieces
-                    currentPlay.renderPreviousRound();
-                }
-                break;
-            case "ArrowUp": // Do the same as for ArrowDown //
-            case "ArrowDown":
-                currentPlay.setHoldIntents();
-                break;
-            case "ArrowLeft":
-                currentPlay.rotateIntentsAnticlockWise();
-                break;
-            case "ArrowRight":
-                currentPlay.rotateIntentsClockWise();
-                break;
-            default:
-                // DO NOTHING //
-                break;
+                startPlaying( message );
+            };
+            currentPlay.start( connection, gameId, name );
+        }, function( reason ) {
+            // The games of this browser disappear together with their server //
+            showServerForm( server, server === LocalConnection.ADDRESS ? null : gameId, reason );
+        } );
+    }
+
+    function startPlaying( message ) { // Lets the player use the board, as the server has decided //
+        serverFormElement.hidden = true;
+        playToggleButtonElement.disabled = false;
+        newGameButtonElement.disabled = false;
+        resignButtonElement.disabled = false;
+        recElement.innerHTML = message.isRecorded ? "REC ●" : "";
+        document.onkeydown = onKeyDown;
+
+        // Play automatically if the server has a speed //
+        if ( message.speed !== null ) {
+            currentPlay.autoPlaySpeed = message.speed;
+            currentPlay.setAutomaticPlay( message.speed );
         }
     }
 
-    /* Start the game */
-    currentPlay.renderNextRound();
+    // Go straight to the game if the URL tells where it is, otherwise ask the player //
+    const server = params.get( "server" );
+    const gameId = params.get( "gameId" );
+    const name = getPlayerName();
+    if ( server && server !== LocalConnection.ADDRESS && name === null ) {
+        showServerForm( server, gameId, "Choose your name, if you like, then connect" );
+        nameElement.focus();
+    } else if ( server || gameId ) {
+        connect( server || LocalConnection.ADDRESS, gameId, name, false );
+    } else {
+        let hasObsoleteParameters = obsoleteParameters.some( function( name ) { return params.has( name ); } );
+        showServerForm( null, null, hasObsoleteParameters ? "The options of the game are not in the address of this page anymore: they are up to the server" : "" );
+    }
+
+    // Include all the listeners //
+    serverFormElement.addEventListener( "submit", function( event ) {
+        event.preventDefault();
+        let name = nameElement.value.trim();
+        setPlayerName( name );
+        connect( serverElement.value.trim() || LocalConnection.ADDRESS, gameIdElement.value.trim(), name, true );
+    }, false );
+    window.addEventListener( "pagehide", function() {
+        currentPlay.stop();
+    }, false );
+    window.addEventListener( "pageshow", function( event ) {
+        // The browser may show a page left in the past without loading it again, but its conversation with the server is over //
+        if ( event.persisted ) window.location.reload();
+    }, false );
+    playToggleButtonElement.addEventListener( "click", function( event ) {
+        currentPlay.setAutomaticPlay();
+    }, false );
+    resignButtonElement.addEventListener( "click", function( event ) {
+        // The first click asks for confirmation, for a few seconds //
+        if ( resignButtonElement.classList.contains( "is-confirming" ) ) {
+            showResignConfirmation( false );
+            currentPlay.resign();
+        } else {
+            showResignConfirmation( true );
+            setTimeout( showResignConfirmation, 3000, false );
+        }
+    }, false );
+    replayButtonElement.addEventListener( "click", function( event ) {
+        let params = new URLSearchParams( window.location.search );
+        window.open( "replay.html" + getSearch( { server: params.get( "server" ), gameId: params.get( "gameId" ) } ), "_blank" );
+    }, false );
+    newGameButtonElement.addEventListener( "click", function( event ) {
+        // Without an identity in the URL, the page starts a new game on the same server. The previous one is still available through the back button of the browser //
+        window.location.href = getURLWithParameters( { gameId: null } );
+    }, false );
+    tipsButtonElement.addEventListener( "click", function( event ) {
+        window.open( "instructions.html", "_blank" );
+    }, false );
+
+    function showResignConfirmation( isConfirming ) { // Changes the button between its normal state and the request for confirmation //
+        resignButtonElement.classList.toggle( "is-confirming", isConfirming );
+        resignButtonElement.value = isConfirming ? "Click again to resign" : "Resign";
+    }
+
+    function onKeyDown( event ) { // The listener for the keyboard //
+        let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
+        switch( event.key ) {
+            case "p": case "P":
+                currentPlay.setAutomaticPlay();
+                break;
+            case "h": case "H":
+                currentPlay.submitCommands();
+                break;
+            case "a": case "A":
+                if ( isSpecialKey ) currentPlay.selectAllPieces();
+                break;
+            case "Escape":
+                currentPlay.unselectAllPieces();
+                break;
+            case "ArrowUp": case "ArrowDown":
+                currentPlay.setHoldCommands();
+                break;
+            case "ArrowLeft":
+                currentPlay.rotateCommandsCCW();
+                break;
+            case "ArrowRight":
+                currentPlay.rotateCommandsCW();
+                break;
+        }
+    }
 }

@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Games recorded by server_cli.js
+/recordings/
+
+# Games recorded by the training
+/python/recordings/
+
+# Material that is not published
+/unpublished/

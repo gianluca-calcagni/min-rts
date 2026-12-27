@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — Replay</title>
+        <link type="text/css" rel="stylesheet" href="style.css" />
+        <script type="text/javascript" src="utils.js"></script>
+        <script type="text/javascript" src="connection.js"></script>
+        <script type="text/javascript" src="hexBoard.js"></script>
+        <script type="text/javascript" src="replayController.js"></script>
+    </head>
+
+    <body class="is-body is-textured">
+
+        <div class="is-header">
+            <span class="is-header-title">MIN RTS — Replay</span>
+            <input id="openButtonElement" type="button"
+                   title="Open the file of a recorded game"
+                   value="Open" />
+            <input id="stepBackButtonElement" type="button"
+                   title="Press ← to go back by one round" aria-label="Previous round"
+                   value="◀" disabled />
+            <input id="playToggleButtonElement" type="button"
+                   title="Press P or Space to play/pause"
+                   value="Play ▶" disabled />
+            <input id="stepForwardButtonElement" type="button"
+                   title="Press → or H to go forward by one round" aria-label="Next round"
+                   value="▶" disabled />
+            <input id="roundElement" type="range"
+                   title="Go to any round" aria-label="Round"
+                   min="0" max="0" value="0" disabled />
+            <select id="speedElement" title="Speed of the replay" aria-label="Speed">
+                <option value="1000">Slow</option>
+                <option value="500" selected>Normal</option>
+                <option value="100">Fast</option>
+                <option value="0">Fastest</option>
+            </select>
+            <select id="perspectiveElement" title="What to show: either the whole map, or only what a player could see" aria-label="Point of view" disabled>
+                <option value="">All the players</option>
+            </select>
+            <span id="statsElement"></span>
+            <span id="timeElement"></span>
+        </div>
+
+        <input id="fileElement" type="file" accept=".jsonl" hidden />
+
+        <!-- Shown when there is nothing to watch yet, or when something is wrong -->
+        <p id="noticeElement" class="is-notice" role="status">Open the recording of a game to watch it. Recordings are files .jsonl, saved by the server of the game.</p>
+
+        <div id="boardElement"></div>
+
+    </body>
+
+</html>

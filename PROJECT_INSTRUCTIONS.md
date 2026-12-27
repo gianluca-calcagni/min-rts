@@ -1,0 +1,69 @@
+# MIN-RTS — Claude Project Instructions
+
+## What this project is
+
+MIN-RTS is a minimalist hexagonal real-time strategy game that runs entirely in the browser, plus a reinforcement learning pipeline that trains agents to play it via self-play. The game is deterministic, simultaneous, multi-player, and competitive on a toroidal hex grid. The long-term vision is both a playable browser game and an AI training environment.
+
+The author is Gianluca Calcagni. Claude acts as trusted advisor, software architect, developer, and tester. Gianluca acts as product owner — final decisions on scope, priorities, and direction are his.
+
+## Where to find things
+
+| Document | Content |
+|---|---|
+| README.md | The game, how to run it, options of the server, list of the files, how to train and connect an AI |
+| ARCHITECTURE.md | Client and server, classes, messages, visibility, recordings, AI training, decisions log |
+| DESIGN.md | Colours, factions, input, pages, visual cues |
+| CONTRIBUTING.md | Values, code style, tests, workflow |
+| ROADMAP.md | What is still to do |
+
+## Current state
+
+The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. What is left has a low priority or is on hold, in particular the training: do not start any without the consent of the product owner.
+
+- **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and training programs connect to it in the same way, and exchange only messages.
+- **Client**: `index.html` never loads the engine. It keeps the standing orders, and it decides the path of the units.
+- **Computer players**: `bots.js` sees and sends the same messages as any other player. The type `Trained` follows a trained model.
+- **Replay viewer**: `replay.html` shows the recorded games, either as a whole or from the point of view of a player.
+- **Training**: `python/minrts/` contains a port of the engine, REINFORCE and PPO, and a bridge to the JS engine.
+- **Tests**: `tests.html` (JS) and `pytest` (Python).
+
+### Known limitations
+- **Dual-engine maintenance burden**: any rule change must happen in both `domain.js` and `python/minrts/engine.py`. The Python engine is likely to be deprecated.
+- **The games live in the memory of the server**: closing it erases them all, by specification.
+
+## Key design facts
+
+- Hex grid with axial coordinates, toroidal topology.
+- Simultaneous resolution with minimal-conflict strategy (`Round.completeRound()`).
+- Vanilla JS, zero external browser dependencies. On the Python side, only the training, its tests and `play.py --model` need something else (`torch`, `pytest`).
+- Color-blind-friendly palette (Bang Wong). The names of the colours appear only in the `:root` block of `style.css`: any other CSS rule, and any JS code, must refer to semantics (`--color-neutral`, `is-neutral`) and never to actual colours.
+- Starting cells are never holes: `Map` (and `HexMap`) turns them into normal cells.
+- The server resolves single-round commands only. The standing orders of a human player live in the client (`Order`), and `Pathfinder` plans the next steps so that friendly units never block each other (prioritized planning with a reservation table).
+- Preferences of the product owner: simple algorithms, better if they have a name and known implementations, and principled rules of the game rather than arbitrary numbers.
+- `Rule` class reserved for future composable rule experimentation (currently unused).
+- xoshiro128\*\* PRNG owned by `Game`, seeded via the option `seed` of the server. All randomness in game logic draws from it, including the emoticons. Each `Bot` has its own instance, whose seed is drawn from the one of the game. `python/minrts/prng.py` must always give the same numbers: run `compare_engines.py` after any change to the engines.
+- A remote player can be replaced by a `Bot` at any round (`ServerController.replacePlayer`): whoever resigns, whoever keeps the others waiting for longer than `maxWait`, or whoever the host decides. The others are not told.
+- Principled visibility: `GameEvent.getKnownEvents()` decides what each player is allowed to know, for both the live game and the replay viewer. The ghosts in the fog belong to the client. See ARCHITECTURE.md §1.
+- `Bot.getObservation()` and `python/minrts/observation.py` must always agree: a model only understands the encoding it was trained with. After any training, run `export_model.py`.
+- Observations are rotated to the player's local frame (crucial for self-play: without it, the agents only march in a straight line).
+- Ownership is server-assigned and per-recipient swapped: each `Gamer` carries a `faction` (`self`/`first-enemy`/`second-enemy`/`neutral`, as seen by the first player), and `buildRoundResult` swaps it so that the recipient is always `self` and neutrals are always `neutral`. See ARCHITECTURE.md §1 and DESIGN.md "Factions".
+- Default resource pattern is `Kaleido` (Snowflake placement + one randomly-chosen cell's full D6 orbit marked as a hole). The orbit is computed once via the shared `getSnowflakeSymmetryCoords(x, y)` helper (utils.js / coords.py). Placement is seed-deterministic and guaranteed not to hole starting cells, not to hole the origin, and not to disconnect the map (`Map.areNonHoleCellsConnected`). Snowflake remains available via the option `pattern`.
+
+### CSS classes
+
+Three disjoint class families, never combined on a single responsibility:
+
+1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `is-visible`, `was-visited`, `is-fog-edge`, `is-border-up`/`is-border-down`.
+2. **Static direction arrow**: `arrow-north` / `arrow-north-east` / `arrow-east` / … / `arrow-north-west`. Lives on the step element. Shows a piece's intended next move.
+3. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-arrow-rotate`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.
+
+## How Claude should work in this project
+
+See "Workflow" in CONTRIBUTING.md. Moreover:
+
+- **Be direct**: no hedging or padding. Push back with reasoning when something is a bad idea, and propose what could improve the experience.
+- **Refer to the code**: name the specific classes, methods, and lines.
+- **Think about the edge cases**, especially conflict resolution, toroidal wrapping, coordinate transforms, and rotation of the players.
+- **Look at the result**: for anything about the behaviour of an agent, record a game and review it in `replay.html`. Passing the tests does not mean that the behaviour is correct.
+- **Do not waste resources**: run only the tests related to the change. Gianluca runs the whole suite, and any training.
+- **Keep everything in the folder of the project**: no stray files anywhere else.

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — Server</title>
+        <link type="text/css" rel="stylesheet" href="style.css" />
+        <script type="text/javascript" src="utils.js"></script>
+        <script type="text/javascript" src="connection.js"></script>
+        <script type="text/javascript" src="domain.js"></script>
+        <script type="text/javascript" src="neuralNetwork.js"></script>
+        <script type="text/javascript" src="trainedModel.js"></script>
+        <script type="text/javascript" src="bots.js"></script>
+        <script type="text/javascript" src="gameSettings.js"></script>
+        <script type="text/javascript" src="serverSideController.js"></script>
+        <script type="text/javascript" src="serverTerminal.js"></script>
+        <script type="text/javascript" src="serverPage.js"></script>
+    </head>
+
+    <body class="is-body is-server">
+
+        <!-- The options of the next games: one field for each option -->
+        <form id="settingsElement" autocomplete="off">
+            <h2>Next games</h2>
+        </form>
+
+        <main>
+            <h2>Games</h2>
+            <table>
+                <tbody id="gamesElement"></tbody>
+            </table>
+            <p id="noGamesElement">There are no games. They start when somebody connects, or when you prepare one.</p>
+            <input id="prepareButtonElement" type="button" value="Prepare a game" title="Start a game with the options of this page. The next player will join it" />
+
+            <!-- Shown as soon as there is something to watch -->
+            <section id="recordingsElement" hidden></section>
+
+            <h2>Terminal</h2>
+            <div id="terminalElement">
+                <div id="outputElement" role="log"></div>
+                <form id="commandFormElement">
+                    &gt; <input id="commandElement" type="text" aria-label="Command" autocomplete="off" spellcheck="false" autofocus />
+                </form>
+            </div>
+        </main>
+
+    </body>
+
+</html>

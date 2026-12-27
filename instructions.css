@@ -1,0 +1,171 @@
+/* ==============================================================
+   MIN RTS — Instructions page styles.
+   Extends style.css (which sets the --color variables and .is-body background).
+   ============================================================== */
+
+.instructions-body {
+    color: var(--color-text);
+    font-family: 'IBM Plex Sans', Arial, sans-serif;
+    line-height: 1.5;
+    margin: 0;
+    padding: 0;
+}
+
+.instructions-header {
+    padding: 24px 32px 8px 32px;
+    border-bottom: 1px solid rgba( var(--color-text-rgb), 0.15 );
+}
+
+.instructions-header h1 {
+    margin: 8px 0 0 0;
+    color: var(--color-text);
+    font-size: 28px;
+    font-weight: normal;
+}
+
+.instructions-back,
+.instructions-footer a {
+    color: var(--color-link);
+    text-decoration: none;
+    font-size: 14px;
+}
+.instructions-back:hover,
+.instructions-footer a:hover {
+    text-decoration: underline;
+}
+
+.instructions-main {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 24px 32px 48px 32px;
+}
+
+.instructions-main section {
+    margin-bottom: 40px;
+}
+
+.instructions-main h2 {
+    color: rgb( var(--color-heading-rgb) );
+    font-size: 22px;
+    font-weight: normal;
+    margin: 0 0 16px 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba( var(--color-heading-rgb), 0.25 );
+}
+
+.instructions-main h3 {
+    color: var(--color-text);
+    font-size: 17px;
+    font-weight: bold;
+    margin: 0 0 8px 0;
+}
+
+.instructions-main p,
+.instructions-main li {
+    color: rgba( var(--color-text-rgb), 0.85 );
+}
+
+.instructions-step {
+    margin-bottom: 24px;
+}
+
+.instructions-friendly {
+    color: var(--color-self);
+    font-weight: bold;
+}
+
+.instructions-list {
+    padding-left: 20px;
+}
+.instructions-list li {
+    margin-bottom: 10px;
+}
+
+.instructions-nested-list {
+    margin: 8px 0;
+    padding-left: 24px;
+}
+
+.instructions-nested-list li {
+    margin-bottom: 6px;
+    color: rgba( var(--color-text-rgb), 0.85 );
+}
+
+/* Screen captures */
+.instructions-gif {
+    margin: 12px 0;
+    padding: 12px;
+    background: var(--color-background);
+    border: 1px solid rgba( var(--color-text-rgb), 0.15 );
+    border-radius: 6px;
+    text-align: center;
+    font-size: 13px;
+    font-style: italic;
+}
+.instructions-gif img {
+    max-width: 100%;
+    height: auto;
+}
+.instructions-gif figcaption {
+    margin-top: 8px;
+    color: rgba( var(--color-text-rgb), 0.6 );
+}
+
+kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    font-family: 'IBM Plex Sans', Arial, sans-serif;
+    font-size: 12px;
+    color: var(--color-text-inverted);
+    background: var(--color-keyboard-key);
+    border: 1px solid var(--color-keyboard-edge);
+    border-radius: 3px;
+    box-shadow: 0 1px 0 var(--color-keyboard-edge);
+    vertical-align: baseline;
+}
+
+code {
+    font-family: "Courier New", monospace;
+    font-size: 13px;
+    background: rgba( var(--color-text-rgb), 0.08 );
+    padding: 2px 5px;
+    border-radius: 3px;
+    color: var(--color-text);
+}
+
+.instructions-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    margin-top: 12px;
+}
+.instructions-table th,
+.instructions-table td {
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid rgba( var(--color-text-rgb), 0.1 );
+}
+.instructions-table th {
+    color: rgb( var(--color-heading-rgb) );
+    font-weight: normal;
+    border-bottom: 1px solid rgba( var(--color-heading-rgb), 0.25 );
+}
+.instructions-table tbody tr:hover {
+    background: rgba( var(--color-text-rgb), 0.03 );
+}
+
+.instructions-footer {
+    padding: 16px 32px;
+    text-align: center;
+    border-top: 1px solid rgba( var(--color-text-rgb), 0.15 );
+}
+.instructions-footer p {
+    margin: 12px 0 0 0;
+    color: rgba( var(--color-text-rgb), 0.6 );
+    font-size: 14px;
+}
+
+.instructions-table a {
+    color: var(--color-link);
+}
