@@ -20,17 +20,6 @@ class NeuralNetwork { // A sequence of fully connected layers, also known as a m
         } );
     }
 
-    // METHODS //
-    getOutputs( inputs ) { // Gets the outputs of the last layer. The negative outputs of all the other layers become zero (ReLU) //
-        console.assert( inputs.length === this.layers[ 0 ].inputs, "Invalid argument found on method", this, inputs );
-        let values = inputs;
-        for ( let i = 0; i < this.layers.length; ++i ) {
-            if ( i > 0 ) values = values.map( function( value ) { return Math.max( 0, value ); } );
-            values = NeuralNetwork.applyLayer( this.layers[ i ], values );
-        }
-        return values;
-    }
-
     // FUNCTIONS //
     static applyLayer( layer, values ) { // Gets the outputs of one layer //
         console.assert( layer && values, "Null argument found on function", layer, values );
@@ -55,5 +44,16 @@ class NeuralNetwork { // A sequence of fully connected layers, also known as a m
         console.assert( typeof text === "string", "Invalid argument found on function", text );
         let bytes = Uint8Array.from( atob( text ), function( character ) { return character.charCodeAt( 0 ); } );
         return new Float32Array( bytes.buffer );
+    }
+
+    // METHODS //
+    getOutputs( inputs ) { // Gets the outputs of the last layer. The negative outputs of all the other layers become zero (ReLU) //
+        console.assert( inputs.length === this.layers[ 0 ].inputs, "Invalid argument found on method", this, inputs );
+        let values = inputs;
+        for ( let i = 0; i < this.layers.length; ++i ) {
+            if ( i > 0 ) values = values.map( function( value ) { return Math.max( 0, value ); } );
+            values = NeuralNetwork.applyLayer( this.layers[ i ], values );
+        }
+        return values;
     }
 }

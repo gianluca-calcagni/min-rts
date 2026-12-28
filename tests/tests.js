@@ -148,7 +148,7 @@ T.test( "Compass.rotateByMultipleSextants — round-trip identity", function() {
 // RANDOM NUMBER TESTS //
 
 T.test( "SeededRandom — same numbers as the reference code of xoshiro128**", function() {
-    /* Calculated with the C code of its authors. The Python engine has the same test: the two generators must always agree */
+    /* Calculated with the C code of its authors */
     let seedToNumbers = {
         0:          [ 3809008728, 1133695204, 53579671, 2891528803, 139681546, 2203266335 ],
         42:         [ 2837322924, 544945897, 479756282, 3500138142, 339756180, 113173290 ],
@@ -161,7 +161,7 @@ T.test( "SeededRandom — same numbers as the reference code of xoshiro128**", f
     }
 });
 
-T.test( "Kaleido — same map as the Python engine", function() {
+T.test( "Kaleido — a seed always gives the same map", function() {
     let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ), new Gamer( "C" ) ], new Map( 9 ), Game.Pattern.Kaleido, 42 );
     let holeIds = Object.values( game.map.cells ).filter( function( cell ) { return cell.isHole; } ).map( function( cell ) { return cell.id; } ).sort();
     let unitCellIds = Object.values( game.units ).map( function( unit ) { return unit.currentCell.id; } ).sort();
@@ -221,17 +221,17 @@ T.test( "Map.getCanonicalCoords — rhombus wrapping", function() {
 });
 
 T.test( "Map.isHole — hexagonal (DoF=6) has no holes", function() {
-    T.assertEqual( Map.isHole( 0, 0, Map.DegreesOfFreedom.Six ), false, "origin not a hole" );
-    T.assertEqual( Map.isHole( 1, 1, Map.DegreesOfFreedom.Six ), false, "(1,1) not a hole" );
-    T.assertEqual( Map.isHole( 3, 5, Map.DegreesOfFreedom.Six ), false, "(3,5) not a hole" );
+    T.assertEqual( isHole( 0, 0, Map.DegreesOfFreedom.Six ), false, "origin not a hole" );
+    T.assertEqual( isHole( 1, 1, Map.DegreesOfFreedom.Six ), false, "(1,1) not a hole" );
+    T.assertEqual( isHole( 3, 5, Map.DegreesOfFreedom.Six ), false, "(3,5) not a hole" );
 });
 
 T.test( "Map.isHole — tetragonal (DoF=4) has holes", function() {
-    T.assertEqual( Map.isHole( 0, 0, Map.DegreesOfFreedom.Four ), true,  "(0,0) is a hole" );
-    T.assertEqual( Map.isHole( 1, 0, Map.DegreesOfFreedom.Four ), false, "(1,0) is not a hole" );
-    T.assertEqual( Map.isHole( 2, 0, Map.DegreesOfFreedom.Four ), true,  "(2,0) is a hole" );
-    T.assertEqual( Map.isHole( 1, 1, Map.DegreesOfFreedom.Four ), false, "(1,1) is not a hole" );
-    T.assertEqual( Map.isHole( 2, 2, Map.DegreesOfFreedom.Four ), true,  "(2,2) is a hole" );
+    T.assertEqual( isHole( 0, 0, Map.DegreesOfFreedom.Four ), true,  "(0,0) is a hole" );
+    T.assertEqual( isHole( 1, 0, Map.DegreesOfFreedom.Four ), false, "(1,0) is not a hole" );
+    T.assertEqual( isHole( 2, 0, Map.DegreesOfFreedom.Four ), true,  "(2,0) is a hole" );
+    T.assertEqual( isHole( 1, 1, Map.DegreesOfFreedom.Four ), false, "(1,1) is not a hole" );
+    T.assertEqual( isHole( 2, 2, Map.DegreesOfFreedom.Four ), true,  "(2,2) is a hole" );
 });
 
 // CELL TESTS //
@@ -2217,6 +2217,154 @@ T.test( "Bot — Trained follows the network, but never into a hole", function()
     T.assertArrayEqual( [ getCommandsOfAction( 1 )[0].targetX, getCommandsOfAction( 1 )[0].targetY ], [ 0, 1 ], "the second action goes north-east" );
     T.assertArrayEqual( [ getCommandsOfAction( 6 )[0].targetX, getCommandsOfAction( 6 )[0].targetY ], [ -1, 1 ], "the last action goes north-west" );
     T.assertEqual( getCommandsOfAction( 3 ).length, 0, "it holds in front of a hole" );
+} );
+
+// RULES AND TRAINING TESTS //
+
+T.test( "Rule — the rules are read from a text, and refused if they are not valid", function() {
+    let grantAll = "round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); }";
+    let rules = Rule.read( "const gameRules = [ new Rule( 'Nobody moves', " + grantAll + " ) ];" );
+    T.assertEqual( rules.length, 1, "the rules are valid" );
+    T.assert( Rule.getFingerprint( rules ) !== Rule.getFingerprint( gameRules ), "different rules have different fingerprints" );
+    T.assertEqual( Rule.getFingerprint( gameRules ), Rule.getFingerprint( [ ...gameRules ] ), "the same rules have the same fingerprint" );
+
+    function isRefused( text ) {
+        let assert = console.assert;
+        console.assert = function() {}; /* the wrong rules leave a trace in the console */
+        try {
+            Rule.read( text );
+            return false;
+        } catch ( e ) {
+            return true;
+        } finally {
+            console.assert = assert;
+        }
+    }
+    T.assert( isRefused( "const gameRules = [" ), "wrong syntax" );
+    T.assert( isRefused( "const gameRules = [];" ), "no rules" );
+    T.assert( isRefused( "const gameRules = [ function() {} ];" ), "something else" );
+    T.assert( isRefused( "const gameRules = [ new Rule( 'Nothing', round => {} ) ];" ), "some intents are left undecided" );
+    T.assert( isRefused( "const gameRules = [ new Rule( 'Mistake', round => round.mistake() ) ];" ), "a mistake in the code" );
+} );
+
+T.test( "GameServer — the rules change while a game is in progress, and the recording says so", function() {
+    let server = createTestServer( "record=true players=Human,Passive pattern=Empty" );
+    let archive = createFakeArchive();
+    server = new GameServer( server.settings, function() {}, archive );
+    let client = join( server );
+    let unit = client.messages[ 0 ].initialState.visibleUnits.find( function( unit ) { return unit.isFriendly; } );
+    let march = [ new Command( unit.unitId, "March", null, null, 1, 0 ) ];
+    client.submit( march );
+    T.assertEqual( client.getLast().events.find( function( event ) { return event.unitId === unit.unitId; } ).eventType, GameEvent.Type.Moved, "the unit moves" );
+
+    server.changeRules( "const gameRules = [ new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];" );
+    client.submit( march );
+    T.assertEqual( client.getLast().events.find( function( event ) { return event.unitId === unit.unitId; } ).eventType, GameEvent.Type.DeniedBlock, "the unit does not move anymore" );
+    client.submit( march );
+
+    let gameId = client.messages[ 0 ].gameId;
+    archive.read( gameId, function( text ) {
+        let records = text.split( "\n" ).map( JSON.parse );
+        T.assertEqual( records[ 0 ].config.rules, Rule.getFingerprint( gameRules ), "the recording starts with the rules of the game" );
+        T.assertEqual( records.slice( 1 ).map( function( record ) { return record.rules || "same"; } ).join(), [ "same", Rule.getFingerprint( server.rules ), "same" ].join(), "the round when they changed is recorded" );
+    } );
+    T.assertEqual( join( server ).messages[ 0 ].type, "GameInit", "the next games start" );
+    T.assert( Object.values( server.games ).every( function( game ) { return game.controller.game.rules === server.rules; } ), "all the games have the new rules" );
+} );
+
+T.test( "GameBatch — the observations are the same as those of a trained player", function() {
+    [ "shape=Hexagon", "shape=Hexagon unknownHoles=false dof=Four", "shape=Hexagon mirroredViews=true dof=Three", "shape=Rhombus mirroredViews=true dof=Five length=4", "shape=Square length=3" ].forEach( function( line ) {
+        let playersNumber = line.includes( "Hexagon" ) ? 3 : 2;
+        let settings = new GameSettings().getCopyWith( { length: "5", ...GameSettings.parse( line ), players: Array( playersNumber ).fill( "External" ).join() } );
+        let differencesNumber = 0, observationsNumber = 0;
+        for ( let seed = 1; seed <= 4; ++seed ) {
+            let controller = new ServerController( function() {} );
+            controller.startGame( { ...settings.getGameConfig(), seed: seed } );
+            let rng = new SeededRandom( seed );
+            let players = controller.remotePlayerIds.map( function( playerId, index ) {
+                return new BatchPlayer( controller.game.players[ playerId ], index, controller.areAllHolesKnown( playerId ) );
+            } );
+            let bots = players.map( function( player ) { return new Bot( Bot.Type.Trained, 1, controller.buildGameInit( player.gamer.id ) ); } );
+            for ( let i = 0; i < 25 && !controller.isOver(); ++i ) {
+                players.forEach( function( player, index ) {
+                    if ( !player.isPlaying() ) return;
+                    let result = controller.buildRoundResult( player.gamer.id, true );
+                    let friendlyTargets = player.getFriendlyTargets( controller.game.lastRound );
+                    bots[ index ].getCommands( result );
+                    result.visibleUnits.filter( function( unit ) { return unit.isFriendly; } ).forEach( function( unit ) {
+                        let observation = new Uint8Array( GameBatch.OBSERVATION_SIZE );
+                        player.observe( controller.game.units[ unit.unitId ], controller.game.lastRound, friendlyTargets, observation, 0 );
+                        ++observationsNumber;
+                        if ( observation.join() !== bots[ index ].getObservation( unit ).join() ) ++differencesNumber;
+                    } );
+                    for ( let unitId in player.gamer.units ) {
+                        let cells = player.gamer.units[ unitId ].getSelectableCells();
+                        player.gamer.units[ unitId ].setTargetIntent( cells[ Math.floor( rng.next()*cells.length ) ] );
+                    }
+                } );
+                controller.playNextRound();
+            }
+        }
+        T.assert( observationsNumber > 100, line + ": there is something to compare" );
+        T.assertEqual( differencesNumber, 0, line + ": no difference out of " + observationsNumber );
+    } );
+} );
+
+T.test( "GameBatch — the actions go where a trained player would go", function() {
+    let settings = new GameSettings().getCopyWith( { length: "5", players: "External,External,External", mirroredViews: "true", dof: "Four" } );
+    let controller = new ServerController( function() {} );
+    controller.startGame( { ...settings.getGameConfig(), seed: 3 } );
+    let map = controller.game.map;
+    controller.remotePlayerIds.forEach( function( playerId, index ) {
+        let gamer = controller.game.players[ playerId ];
+        let player = new BatchPlayer( gamer, index, true );
+        for ( let heading = 0; heading < 6; ++heading ) {
+            let offset = Bot.observedOffsets[ heading ]; /* the first cell of each player is the origin of its coordinates */
+            let globalCoords = localToGlobal( offset[ 0 ], offset[ 1 ], gamer, map.length, map.shape );
+            T.assertEqual( player.getAdjacentCell( Object.values( gamer.units )[ 0 ], heading ).id, map.getCell( globalCoords[ 0 ], globalCoords[ 1 ] ).id, playerId + ", heading " + heading );
+        }
+    } );
+} );
+
+T.test( "GameBatch — many games at once, each one replaced when it ends", function() {
+    let archive = createFakeArchive();
+    function createBatch( line, maxRounds ) {
+        return new GameBatch( new GameSettings().getCopyWith( { length: "4", seed: "5", ...GameSettings.parse( line ) } ), 3, maxRounds, gameRules, archive );
+    }
+    let batch = createBatch( "players=External,External", 4 );
+    let state = batch.getState();
+    T.assertEqual( batch.getDescription().playersNumber, 2, "two players" );
+    T.assertEqual( state.gameIndexes.join(), "0,0,1,1,2,2", "at the start, each player has one unit" );
+    T.assertEqual( state.playerIndexes.join(), "0,1,0,1,0,1", "the units are sorted by player" );
+    T.assertEqual( state.unitCounts.join(), "1,1,1,1,1,1", "number of units" );
+    for ( let i = 1; i <= 4; ++i ) {
+        batch.play( new Uint8Array( batch.getState().gameIndexes.length ) );
+        T.assertEqual( batch.getState().outcomes.join(), i < 4 ? "0,0,0" : "2,2,2", "round " + i );
+    }
+    T.assertEqual( archive.getRecordings().length, 0, "nothing is recorded" );
+
+    let hasFailed = false;
+    try { batch.play( [ 0 ] ); } catch ( e ) { hasFailed = true; }
+    T.assert( hasFailed, "each unit needs an action" );
+
+    // Against a computer player that does nothing, on a map without neutral units, whoever arrives first wins //
+    batch = createBatch( "players=External,Aggressive pattern=Empty record=true", 60 );
+    let rng = new SeededRandom( 1 );
+    let resultsNumber = 0;
+    for ( let i = 0; i < 300 && resultsNumber < 3; ++i ) {
+        let actions = batch.getState().gameIndexes.map( function() { return Math.floor( rng.next()*7 ); } );
+        batch.play( actions );
+        state = batch.getState();
+        state.outcomes.forEach( function( outcome, index ) {
+            if ( outcome !== GameBatch.Outcome.Over ) return;
+            ++resultsNumber;
+            T.assert( state.results[ index ] !== GameBatch.Result.Playing, "the player has either won or lost" );
+            T.assertEqual( state.unitCounts[ index ], state.results[ index ] === GameBatch.Result.Victory ? 2 : 0, "all the units, or none" );
+            T.assertEqual( Array.from( state.gameIndexes ).filter( function( gameIndex ) { return gameIndex === index; } ).length, 1, "another game has started" );
+        } );
+    }
+    T.assertEqual( resultsNumber, 3, "some games are over" );
+    T.assert( archive.getRecordings().length > 3, "each game has its recording" );
 } );
 
 T.test( "ServerController — a trained player depends on the seed only", function() {

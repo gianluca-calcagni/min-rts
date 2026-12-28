@@ -9,7 +9,7 @@ __pycache__/
 # Games recorded by server_cli.js
 /recordings/
 
-# Games recorded by the training
+# Results of the training
 /python/recordings/
 
 # Material that is not published

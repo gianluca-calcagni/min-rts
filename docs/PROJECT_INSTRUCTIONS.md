@@ -1,10 +1,10 @@
-# MIN-RTS — Claude Project Instructions
+# MIN-RTS — Project Instructions
 
 ## What this project is
 
 MIN-RTS is a minimalist hexagonal real-time strategy game that runs entirely in the browser, plus a reinforcement learning pipeline that trains agents to play it via self-play. The game is deterministic, simultaneous, multi-player, and competitive on a toroidal hex grid. The long-term vision is both a playable browser game and an AI training environment.
 
-The author is Gianluca Calcagni. Claude acts as trusted advisor, software architect, developer, and tester. Gianluca acts as product owner — final decisions on scope, priorities, and direction are his.
+These instructions are for the AI assistant of the project, whichever it is. The author is Gianluca Calcagni. The assistant acts as trusted advisor, software architect, developer, and tester. Gianluca acts as product owner — final decisions on scope, priorities, and direction are his.
 
 ## Where to find things
 
@@ -18,36 +18,37 @@ The author is Gianluca Calcagni. Claude acts as trusted advisor, software archit
 
 ## Current state
 
-The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. What is left has a low priority or is on hold, in particular the training: do not start any without the consent of the product owner.
+The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. What is left has a low priority or is on hold. Do not start any training without the consent of the product owner.
 
-- **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and training programs connect to it in the same way, and exchange only messages.
+- **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and any other program connect to it in the same way, and exchange only messages. The only exception is the training, which does not use the network.
 - **Client**: `index.html` never loads the engine, nor anything else from `src/server/`. It keeps the standing orders, and it decides the path of the units.
 - **Computer players**: `bots.js` sees and sends the same messages as any other player. The type `Trained` follows a trained model.
 - **Replay viewer**: `replay.html` shows the recorded games, either as a whole or from the point of view of a player.
-- **Training**: `python/minrts/` contains a port of the engine, REINFORCE and PPO, and a bridge to the JS engine.
+- **Rules**: `rules.js` is the only place where the rules are written. They can be replaced during a game (`GameServer.changeRules`).
+- **Training**: `python/minrts/` contains only the learning (independent PPO). The games are played by the JS engine, many at a time (`gameBatch.js`, through the option `training` of `server_cli.js`).
 - **Tests**: `tests/tests.html` (JS) and `pytest` (Python).
 
 ### Known limitations
-- **Dual-engine maintenance burden**: any rule change must happen in both `domain.js` and `python/minrts/engine.py`. The Python engine is likely to be deprecated.
+- **The trained model has seen the default map only**, always with three players. Its units do not coordinate, so it is weak at finishing a game: the last enemy units run away. See "Training" in ROADMAP.md.
 - **The games live in the memory of the server**: closing it erases them all, by specification.
 
 ## Key design facts
 
 - Hex grid with axial coordinates, toroidal topology.
-- Simultaneous resolution with minimal-conflict strategy (`Round.completeRound()`).
-- Vanilla JS, zero external browser dependencies. On the Python side, only the training, its tests and `play.py --model` need something else (`torch`, `pytest`).
+- Simultaneous resolution with minimal-conflict strategy: an intent is granted only if it would be granted in any order of execution (`rules.js`).
+- Vanilla JS, zero external browser dependencies. On the Python side, only the training, the tests and `play.py --model` need something else (`numpy`, `torch`, `pytest`).
 - Color-blind-friendly palette (Bang Wong). The names of the colours appear only in the `:root` block of `style.css`: any other CSS rule, and any JS code, must refer to semantics (`--color-neutral`, `is-neutral`) and never to actual colours.
-- Starting cells are never holes: `Map` (and `HexMap`) turns them into normal cells.
+- Starting cells are never holes: `Map` turns them into normal cells.
 - The server resolves single-round commands only. The standing orders of a human player live in the client (`Order`), and `Pathfinder` plans the next steps so that friendly units never block each other (prioritized planning with a reservation table), but they attack the same enemy together.
 - Preferences of the product owner: simple algorithms, better if they have a name and known implementations, and principled rules of the game rather than arbitrary numbers.
-- `Rule` class reserved for future composable rule experimentation (currently unused).
-- xoshiro128\*\* PRNG owned by `Game`, seeded via the option `seed` of the server. All randomness in game logic draws from it, including the emoticons. Each `Bot` has its own instance, whose seed is drawn from the one of the game. `python/minrts/prng.py` must always give the same numbers: run `compare_engines.py` after any change to the engines.
+- A change of the rules needs no change anywhere else, Python included. It changes what a model should do, though: a model must be trained on the rules that it plays with.
+- xoshiro128\*\* PRNG owned by `Game`, seeded via the option `seed` of the server. All randomness in game logic draws from it, including the emoticons. Each `Bot` has its own instance, whose seed is drawn from the one of the game.
 - A remote player can be replaced by a `Bot` at any round (`ServerController.replacePlayer`): whoever resigns, whoever keeps the others waiting for longer than `maxWait`, or whoever the host decides. The others are not told.
 - Principled visibility: `GameEvent.getKnownEvents()` decides what each player is allowed to know, for both the live game and the replay viewer. The ghosts in the fog belong to the client. See ARCHITECTURE.md §1.
-- `Bot.getObservation()` and `python/minrts/observation.py` must always agree: a model only understands the encoding it was trained with. After any training, run `export_model.py`.
+- `BatchPlayer.observe()`, `Bot.getObservation()` and `python/minrts/observation.py` must always agree, and the tests compare them: a model only understands the encoding it was trained with. After any training, run `export_model.py`.
 - Observations are rotated to the player's local frame (crucial for self-play: without it, the agents only march in a straight line).
 - Ownership is server-assigned and per-recipient swapped: each `Gamer` carries a `faction` (`self`/`first-enemy`/`second-enemy`/`neutral`, as seen by the first player), and `buildRoundResult` swaps it so that the recipient is always `self` and neutrals are always `neutral`. See ARCHITECTURE.md §1 and DESIGN.md "Factions".
-- Default resource pattern is `Kaleido` (Snowflake placement + one randomly-chosen cell's full D6 orbit marked as a hole). The orbit is computed once via the shared `getSnowflakeSymmetryCoords(x, y)` helper (utils.js / coords.py). Placement is seed-deterministic and guaranteed not to hole starting cells, not to hole the origin, and not to disconnect the map (`Map.areNonHoleCellsConnected`). Snowflake remains available via the option `pattern`.
+- Default resource pattern is `Kaleido` (Snowflake placement + one randomly-chosen cell's full D6 orbit marked as a hole). The orbit is computed once via the shared `getSnowflakeSymmetryCoords(x, y)` helper (utils.js). Placement is seed-deterministic and guaranteed not to hole starting cells, not to hole the origin, and not to disconnect the map (`Map.areNonHoleCellsConnected`). Snowflake remains available via the option `pattern`.
 
 ### CSS classes
 
@@ -58,7 +59,7 @@ Four disjoint class families, never combined on a single responsibility:
 3. **Outcome of the last round**: `outcome-moved` / `outcome-captured` / `outcome-defended` / `outcome-stopped`, always together with `toward-<dir>`, and `was-<faction>` on a piece that has just changed owner. They live on the position element, set by `setOutcome`. With `is-brief` they fade after a while, because the piece shows its next order too.
 4. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-selected`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.
 
-## How Claude should work in this project
+## How the assistant should work in this project
 
 See "Workflow" in CONTRIBUTING.md. Moreover:
 

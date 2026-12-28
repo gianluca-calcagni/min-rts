@@ -4,7 +4,7 @@
 
 ### Client/server separation
 
-MIN-RTS uses a strict client/server separation. The **server** runs the engine and hosts any number of games: it is the authority, so its host decides all the options. The **clients** are the players: people with a browser (`index.html`), trained AIs, and training programs. All of them connect in the same way, they receive only what they are allowed to know, and they send only commands. The client in the browser does not even load the engine.
+MIN-RTS uses a strict client/server separation. The **server** runs the engine and hosts any number of games: it is the authority, so its host decides all the options. The **clients** are the players: people with a browser (`index.html`), trained AIs, and any other program. All of them connect in the same way, they receive only what they are allowed to know, and they send only commands. The client in the browser does not even load the engine. The only exception is the training of an AI, which plays many games at once without any connection: see "Batch of games" (Section 5).
 
 The same server runs in two places:
 
@@ -29,7 +29,7 @@ The messages travel through a **connection** (`connection.js`). All the connecti
 
 The browser client writes `server` and `gameId` in its URL, so that refreshing the page goes straight to the same game. It keeps in the session storage of its tab only what the server cannot give back: the key of the seat, the standing orders, and the ghosts of the neutral units (`PlayerMemory`). When a game is resumed from another tab, all the units are on hold.
 
-With the option `customGames`, a client can ask for a new game with its own options. Such a game is private, since the others need its ID to join, and it is erased as soon as all its players have left. This is how the training works.
+With the option `customGames`, a client can ask for a new game with its own options. Such a game is private, since the others need its ID to join, and it is erased as soon as all its players have left.
 
 ### Class locations
 
@@ -79,7 +79,7 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `Round` | One tick of game time: collects intents, resolves conflicts, produces outcomes and conversions. Only the last completed round is kept, as `Game.lastRound` |
 | `Intent` | Server's internal representation of a unit's action for one round, plus its outcome |
 | `Step` | The next cell of an intent, and its direction |
-| `Rule` | Evaluation criteria and actions applied during conflict resolution (reserved — see open questions) |
+| `Rule` | One of the rules that resolve the conflicts: see "Rules" (Section 4). They are listed in `rules.js` |
 | `Gamer` | Server-side representation of a participant (human, AI, or External) with their global state |
 
 **bots.js, neuralNetwork.js — Computer players (loaded by the server, they depend on utils.js and trainedModel.js only)**
@@ -87,6 +87,12 @@ The list of all the files, Python included, is in "File structure" in README.md.
 |---|---|
 | `Bot` | One computer player: receives its own `GameInit` and `RoundResult` messages, and answers with commands |
 | `NeuralNetwork` | Calculates the outputs of a trained model. It does not know anything about the game |
+
+**gameBatch.js — Games of a training (used in Node.js only)**
+| Class | Responsibility |
+|---|---|
+| `GameBatch` | Plays many games at the same time, on behalf of one training program |
+| `BatchPlayer` | One player of those games: it knows what its units see, and what their actions mean |
 
 **serverSideController.js — Server controllers**
 | Class / Function | Responsibility |
@@ -119,7 +125,7 @@ The list of all the files, Python included, is in "File structure" in README.md.
 For each game, the `ServerController`:
 1. Receives `SubmitCommands` messages from clients
 2. Converts commands into intents (via domain model)
-3. Runs `Round.completeRound()` to resolve the tick
+3. Plays the round, by applying the rules of the game (see Section 4)
 4. Filters the resulting state per player (fog of war, local coordinates)
 5. Sends `RoundResult` messages back to each client
 
@@ -302,7 +308,7 @@ The server never trusts a client: it knows the player from its seat, it ignores 
 
     playerStats: {
         playerUnitCount: number,          // units owned by THIS player right now. Authoritative
-                                          // and training-ready: the Python RL code reads this
+                                          // and ready for any program, which can read it
                                           // directly from the JSON. Counts of OTHER players'
                                           // units are never reported — they must be scouted.
         totalUnitCount: number,           // total units on the board. Invariant across the game
@@ -448,7 +454,8 @@ One JSON object per line. The file extension is `.jsonl`. Each line is independe
     "degreesOfFreedom": "hexagonal",
     "resourcePattern": "Kaleido",
     "seed": 42,
-    "unknownHoles": false
+    "unknownHoles": false,
+    "rules": "9beb36b2"
   },
   "players": [
     { "id": "p1", "name": "Myself", "type": "Human",      "originX": 5,  "originY": -3, "rotation": 0, "isMirrored": false },
@@ -488,11 +495,13 @@ All coordinates are **global** (server-side canonical). Player origins, rotation
 }
 ```
 
-Each round includes a **complete unit snapshot** (all units, their current positions and ownership) plus the **intents with outcomes**. Complete snapshots enable random-access scrubbing in the replay viewer without sequential replay from round 0. At ~40 units and ~120 bytes per unit, a 1000-round game is approximately 400KB — negligible.
+Each round includes a **complete unit snapshot** (all units, their current positions and ownership) plus the **intents with outcomes**. Complete snapshots enable random-access scrubbing in the replay viewer without sequential replay from round 0. With 40 units, each round takes about 7 KB: a game of 400 rounds is a file of less than 3 MB, which becomes 15 times smaller when compressed.
+
+`rules` is the fingerprint of the rules (see Section 4). If they change during the game, the first round that follows the new ones has the field `rules` too.
 
 Denied intents also carry a `denyReason` (an `Intent.DenyReason` value). The field is optional: when it is missing, the replay shows a generic denial.
 
-**Versions**: version 2 introduced `denyReason`, and removed the colours of the players. Recordings with an older version, or with no version (Python engine), are still supported. For any version, the replay viewer assigns the factions by the order of the players (the neutral player is always the last one).
+**Versions**: version 2 introduced `denyReason`, and removed the colours of the players. Recordings with an older version, or with no version, are still supported. For any version, the replay viewer assigns the factions by the order of the players (the neutral player is always the last one).
 
 The `intents` array records every intent for every unit (including AI and passive units). This is the action data needed for AI training: given the game state, what did each player choose, and what happened?
 
@@ -539,119 +548,136 @@ A player can read all the messages of the server through the DevTools, even if t
 
 ---
 
-## 4. Open Questions
+## 4. Rules
 
-**What about `Rule`?** The class exists but its evaluation functions are never called: `Round.completeRound()` does everything inline. Either `Round` will use `Rule` objects, so that the resolution of the conflicts becomes composable, or the class will be deleted. It stays for now, because the composable rules are in ROADMAP.md.
+The rules are the list `gameRules` in `rules.js`, and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants or denies some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order.
+
+They can be replaced at any time, even during a game, since a round does not remember anything about the rules of the previous one:
+
+1. `Rule.read( text )` runs the text of the file and gets its list of rules. It is the text of a program, so only the host can choose it: no message can change the rules.
+2. `Rule.check()` plays five small games with random orders. If anything goes wrong, or if some intent is left undecided, the new rules are refused and the previous ones stay.
+3. `GameServer.changeRules( text )` gives them to all the games, which follow them from their next round on.
+
+`server_cli.js` does it whenever the file changes (it looks twice per second), and it gives up after 5 seconds if the rules never end. A page can neither watch a file nor stop a script that never ends, so in the tab the host chooses the file again after each change.
+
+`Rule.getFingerprint()` gives eight characters that depend on the names and on the code of the rules. The recordings and the training write them down, to tell which rules were followed.
 
 ---
 
 ## 5. AI Training Architecture
 
-This section describes the observation space, action space, reward, and the two training paths (Python engine and JS engine).
+The engine is in JavaScript, and Python contains only the learning. There are two ways for a Python program to play:
 
-### Two engines, one agent
+| | Files | Purpose |
+|---|---|---|
+| **Seat** | `connection.py`, `observation.py`, `play.py` | One player in one game, with the same messages as anybody else |
+| **Batch** | `gameBatch.js`, `game_batch.py` | Many games at the same time, for the training |
 
-The project maintains two independent implementations of the game:
+### Batch of games
 
-| Engine | Location | Status | Purpose |
-|---|---|---|---|
-| JS engine | `domain.js`, `serverSideController.js` | Canonical | Production game, replay target, ground truth |
-| Python engine | `python/minrts/engine.py`, `coords.py` | Reference implementation | Fast iteration during training, direct PyTorch integration |
+A training needs millions of rounds, and the messages would take most of the time. With the option `training`, `server_cli.js` does not open any port: it plays many games with the program that has started it, through its standard input and output. The observations are calculated in JavaScript, next to the engine, and only bytes travel.
 
-The same policy network can be trained against either engine:
+`GameBatch` (`gameBatch.js`) controls all the players of type `External`. The other players, if any, are the usual computer players. When a game ends, another one starts in its place with the next seed. `GameBatch` (`game_batch.py`) shares the games among many processes, and joins their answers.
 
-- `python -m minrts.train_ppo` — trains using the Python engine (fast, in-process).
-- `python -m minrts.train_ppo_js --scripts-dir /path/to/js/files` — trains using the JS engine, on a private `server_cli.js`.
+**Format.** The first line is a JSON text: `gamesNumber`, `playersNumber`, `observationSize`, `actionsNumber`, `maxRounds`, `rules` (their fingerprint). Then, before each round, the server writes the following numbers (little-endian, without any separator), and it waits for one byte for each unit: its action.
 
-The JS engine is canonical: any rule change must be made in `domain.js` first; the Python engine follows. `compare_engines.py` validates agreement between the two (see "Engine comparison" below).
+| Numbers | Type | Content |
+|---|---|---|
+| 1 | `uint32` | N, the number of units that are waiting for an action |
+| games × players | `uint16` | Units of each player at the end of the last round |
+| N | `uint16` | Game of each unit |
+| N | `uint16` | Index of each unit in its game. It never changes, not even when the unit is captured |
+| N | `uint8` | Player of each unit |
+| games × players | `uint8` | Result of each player: 0 playing, 1 victory, 2 defeat |
+| games | `uint8` | Outcome of the last round: 0 the game goes on, 1 it was over, 2 it was stopped after `maxRounds` |
+| N × 140 | `uint8` | Observation of each unit |
+
+The counts, the results and the outcomes are about the round that has just been played, even if a new game has already taken the place of the old one. The units and the observations are about the next round.
+
+**Performance.** With three players on a map of length 9, random moves and one observation for each unit, an Apple M4 plays about 10,000 rounds per second with one process, and 23,000 with four. With two computer players out of three it plays about 2,000, because they receive real messages.
+
+**Reproducibility.** The same seed, options and actions always give the same games. During a training the rules never change: `train_ppo.py` follows its own copy of the file.
 
 ### Policy architecture
 
 Shared per-unit policy:
 
 ```
-Input (140) → Linear(64) → ReLU → Linear(64) → ReLU → [Linear(7) policy head, Linear(1) value head]
+Input (140) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) policy head, Linear(1) value head]
 ```
 
-~13K parameters. One forward pass per unit per round. All units (across all players, both teams in self-play) share the same weights.
+~36K parameters. One forward pass per unit per round. The hidden layers of older models may have another size: `ActorCritic.load()` and `NeuralNetwork` accept any. All the units of all the players share the same weights.
 
 ### Observation space (140 dimensions)
 
-For each unit, the observation is its local 2-hop hex neighborhood (19 cells) plus its previous action direction.
+For each unit, the observation is its local 2-hop hex neighborhood (19 cells) plus its previous direction.
 
-**Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`.
+**Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`. Neutral units count as enemies.
 
-**Previous intent direction (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}` (in the player's local frame). `+7 = 140`.
+**Previous direction (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}`. `+7 = 140`. The units that have just been captured have the direction of their attacker.
 
-**Rotation to local frame.** Each player's observation is rotated into their local coordinate frame by shifting the ring-1 cell order by `player.rotation` positions and the ring-2 order by `player.rotation × 2`. This lets all players share one policy: what the policy learns as "move forward" always means "toward the center of the map" regardless of which corner the player started from. Missing this rotation caused the straight-line degenerate behavior observed during early training.
+**Local frame.** The order of the cells and the directions follow the point of view of the player, with its rotation and its mirror. This lets all the players share one policy: what the policy learns as "move forward" always means "toward the center of the map", regardless of the corner where the player started from. Without it, the agents of an early training only marched in a straight line.
 
-**Intent features use the previous round, not the current one.** The current round's intent map is half-built while observations are being gathered (order-dependent noise); using `game._previous_round.intents` gives a consistent, complete snapshot of what everyone chose last turn.
+**The intents are those of the last round**, never those of the current one, which are still being collected while the units decide.
+
+The same encoding is written three times, because it starts from different data: `BatchPlayer.observe()` from the engine, `Bot.getObservation()` and `observation.py` from the messages. A model only understands the encoding that it was trained with, so they must always agree: `tests.js` compares the first two, `test_observation.py` the first and the third.
 
 ### Action space (7 actions)
 
 - `0` = Hold (stay in place)
 - `1`–`6` = move in a local-frame direction: local-NE, local-E, local-SE, local-SW, local-W, local-NW
 
-`apply_action` (Python engine) and `action_to_command` (JS bridge) both translate these local-frame actions to the correct global adjacency via `(action - 1 + player.rotation) % 6`.
+A unit that tries to enter a hole holds. On the contrary, the server would look for a way around the hole if it received a `Move` command towards it, so the programs that send messages must send a `Hold`.
 
 ### Reward
 
-The two training programs use different per-round shapings:
+At each round, a unit earns the sum of these numbers (see `rollout.py`):
 
-- `train_ppo.py` (Python engine): `shaping = change in #controlled_units − 0.01`. Each unit of the player that acted in that round gets all of it, because the units work as a team. What a player can collect in this way is limited by the units it captures, so the terminal bonus stays dominant.
-- `train_ppo_js.py` (JS engine): `shaping = #controlled_units − 0.1 × round_counter`, which is the older formula. It is distributed equally across the player's units that acted in that round.
+| Reward | For whom | Why |
+|---|---|---|
+| `0.05` for each unit gained by the player, minus the average of its rivals | All the units of the player | The units are a team, and what a rival gains is a loss. It is small, because it is shared by everybody |
+| `+0.5` for capturing, `−0.5` for being captured | The attackers, and the captured unit | Each unit learns from what it has done by itself. All those that attack together earn the same |
+| `+5` for the victory, `−5` for the defeat | All the units of the player | It is the real objective |
 
-Terminal bonus: `+100` for win, `−100` for loss, `0` for draw (applied on the final step of the trajectory).
+A game that is stopped after `maxRounds` has no result: the training assumes that its future was worth as much as its present, so that a model gains nothing by wasting time.
 
-Rationale: the shaping term rewards unit accumulation and penalizes time-wasting, giving a dense signal that accelerates early learning. The large terminal bonus dominates once the agent learns to win, so the shaping becomes a local refinement on top of the real objective.
+### Learning algorithm
 
-### Seeded PRNG
+Independent PPO (de Witt et al., 2020): each unit is an agent of its own, and all of them share the same network. `rollout.py` follows each unit from round to round and estimates its advantages with GAE (Schulman et al., 2015). The sequence of a unit ends when the game ends, or when the unit is captured: its next actions belong to another player. `train_ppo.py` improves the network with a few passes of small batches. Only one thread is used by the network: it is so small that many threads only wait for each other, especially if the computer is busy.
 
-`SeededRandom` in `utils.js` implements xoshiro128\*\* (32-bit, ~20 lines). `Game` owns one instance; all game-logic randomness draws from it. Each `Bot` owns another instance, whose seed is drawn from the one of the game. `python/minrts/prng.py` is a port of it: the same seed gives the same numbers, hence the same map and the same starting units, in both engines. `tests.js` and `test_prng.py` check both generators against the same numbers, calculated with the reference code of the authors.
+### Baseline
 
-The seed is the option `seed` of the server. With the same seed and the same player types, games are bit-reproducible. This is a prerequisite for experiment reproducibility, for cross-engine comparison, and for CI regression tests.
+The current model of the players of type `Trained` (`python/ppo_model.pt`), to be compared with the next ones: default options and rules, 250 epochs, 12 minutes and 43 seconds on an Apple M4 busy with other programs. Each line is about 100 new games against two computer players of the same type, up to 800 rounds:
 
-### NDJSON recording format (shared)
+| Rivals | Victories | Defeats |
+|---|---|---|
+| `Aggressive`, `Aggressive` | 99 | 1 |
+| `Hunter`, `Hunter` | 80 | 20 |
 
-Both engines produce the same NDJSON recording format (see Section 2), so both can be viewed in `replay.html`. The Python `recording.py` and the JS `buildHeaderRecord`/`buildRoundRecord` are kept schema-compatible by convention — any change to one must be mirrored in the other.
+Against itself, 19 games out of 64 were over within 600 rounds. In the others, the leader owns almost all the units but it cannot reach the last ones, which run away at the same speed: see "Stale games" in ROADMAP.md.
 
-### Python↔JS bridge
+### Seeded random numbers
 
-The training plays on a server like everybody else. `JSGameEngine` (in `python/minrts/js_bridge.py`) plays whole games, and controls all their External players:
+`SeededRandom` in `utils.js` implements xoshiro128\*\* (32-bit, ~20 lines). `Game` owns one instance, and all the randomness of the game draws from it. Each `Bot` owns another instance, whose seed is drawn from the one of the game. `tests.js` checks it against the numbers calculated with the reference code of its authors.
 
-1. The first time, it starts a private `server_cli.js` with `customGames=true` on any port available. All the games of the same program share it. With the argument `server`, it uses another server instead.
-2. For each game, it opens one connection for each External player. The first one asks for a new game with the given options, and the others join it by its ID.
-3. On each `step()`, it sends one `SubmitCommands` for each player, then it reads one `RoundResult` for each player.
-4. `close()` leaves the game, so the server erases it. If the game was recorded, its file is moved where the caller wants.
-
-Each player receives only its own messages, through its own connection: there is no privileged access for the training.
-
-**Performance:** the server is started once only. After that, a program that plays random moves reaches about 650 rounds per second on a map of length 9 (two players on the same computer).
+The seed is the option `seed` of the server. The same seed and the same options always give the same map, units and opponents.
 
 ### Trained players
 
 A bot of type `Trained` plays with a trained model inside the server, in the tab of the browser as well as in Node.js, without Python, PyTorch or any library:
 
-1. `export_model.py` reads a file `.pt` and writes `trainedModel.js`, with the weights of the layers that choose the action (about 70 KB). It is a script instead of a data file, because a page opened from the disk cannot load anything else.
+1. `export_model.py` reads a file `.pt` and writes `trainedModel.js`, with the weights of the layers that choose the action (about 190 KB). It is a script instead of a data file, because a page opened from the disk cannot load anything else.
 2. `Bot.getObservation()` encodes what a unit knows, from the messages of the server.
 3. `NeuralNetwork.getOutputs()` gives a score to each action.
 4. The bot draws an action according to those scores, as during the training, with its own random generator. The same seed gives the same game.
 
-The encoding must match `observation.py` exactly. The only difference is about the units that have just been captured: the Python engine also knows what they were trying to do before, while the messages tell only who captured them. To train with another encoding or another number of layers, change `observation.py`, `getObservation()` and `_LAYERS` in `export_model.py`: the network accepts layers of any size.
+To train with another number of layers, change `policy.py` and `_LAYERS` in `export_model.py`: the network accepts layers of any size.
 
 ### Playing agent
 
 `play.py` joins the games of a server as an External player, one game after the other. It follows either a trained model or random moves. It is the way to try a model before exporting it, and an example for any other program: the protocol is made of JSON texts over a WebSocket, so the language does not matter.
 
 `server_cli.js` loads the scripts of the engine as a single function, because they are not modules: they share one scope, like the scripts of a page.
-
-### Engine comparison
-
-`compare_engines.py` runs the same game (same seed, same map, same player count) on both engines and compares unit positions and ownership round-by-round. The units receive the same random moves in both engines: they are sorted by position, because their IDs are different. All the rounds must be identical: any difference is a bug of the Python engine. The option `--pattern Kaleido` includes the holes.
-
-### Known limitations
-
-- **Dual-engine maintenance burden**: any rule change must be made in both engines or the Python engine must be deprecated.
 
 ---
 
@@ -667,7 +693,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | No external dependencies | No build, no framework, no library in the browser or in Node.js. It is the reason behind many of the choices below. |
 | The pages are at the top of the project, the scripts are in folders | Whoever clones the project opens `index.html` and plays, and the addresses of the pages stay short. The folders show at a glance if a page loads something that it should not. |
 | `Intent` is in `domain.js` | It is tightly coupled with `Round` (resolution) and `Step` (constructor). |
-| The domain classes carry only what the rules need | A unit is its ID, owner, cell and current intent. The past is in `Game.lastRound` only, where `conversions` tells who converted each unit. The Python engine still guesses the intent of the attacker, but this affects its recordings only. |
+| The domain classes carry only what the rules need | A unit is its ID, owner, cell and current intent. The past is in `Game.lastRound` only, where `conversions` tells who converted each unit. |
 | `GameEvent` is the only place that classifies events | Events are calculated from plain records (units before, units after, intents), so the server and the replay viewer share the same code, and old recordings still work. |
 | `hexBoard.js` is shared by the game and by the replay viewer, `Play` is not | The first is pure geometry and rendering. `Play` is built around a single player who sends commands, while the replay viewer is read-only and it has many points of view. |
 | The code refers to factions, and only the palette refers to colours **(PO)** | CSS must express semantics ("neutral unit", not "silver unit"). The names of the colours appear only in the `:root` block of `style.css`. |
@@ -680,9 +706,9 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 |---|---|
 | The neutral units are `Passive` | They are a fixed incentive that shapes the positioning. Neutral units that move randomly would add variance, without anything to learn from it. |
 | `Kaleido` is the default pattern | It is `Snowflake` plus a randomly chosen cell, which becomes a hole and is reflected through the same 12-fold D6 symmetry (`getSnowflakeSymmetryCoords`). It gives a different terrain to each seed, without any change to the observations of the AI. It never touches a starting cell, nor the origin, and a breadth-first search checks that the map is still connected (`Map.areNonHoleCellsConnected`). After 30 failed attempts the pattern is a plain `Snowflake`. |
-| Starting cells are never holes **(PO)** | With some combinations of map length and degrees of freedom, a starting position would be a hole. The starting positions stay the same, because moving them would become a complex math problem, and that cell becomes a normal one. Same rule in the Python engine. |
+| Starting cells are never holes **(PO)** | With some combinations of map length and degrees of freedom, a starting position would be a hole. The starting positions stay the same, because moving them would become a complex math problem, and that cell becomes a normal one. |
 | `SeededRandom` is xoshiro128\*\* | Fast and good 32-bit generator, about 20 lines of plain JS. It is owned by `Game`, and it makes the games reproducible. |
-| The units have no name, and their ID is an emoticon **(PO)** | Each emoticon of the pool `unitEmojis` is used once per game. Only the maps with more units than emoticons (length 20 or more) use them again, with a numeric suffix. In the recordings of the Python engine, whose units are called `u1`, `u2`, and so on, the replay viewer shows an emoticon anyway. |
+| The units have no name, and their ID is an emoticon **(PO)** | Each emoticon of the pool `unitEmojis` is used once per game. Only the maps with more units than emoticons (length 20 or more) use them again, with a numeric suffix. In some old recordings, whose units are called `u1`, `u2`, and so on, the replay viewer shows an emoticon anyway. |
 | Game over stops the game for that player | The server ignores any command received after that. |
 
 ### What the players know
@@ -694,7 +720,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | Each player has its own coordinates | `globalToLocal` and `localToGlobal` translate everything that travels, so that the starting cell is always (0,0). The rotations are [0,2,4] for the hexagon and [0,3] for the rhombus, i.e. 120° and 180° apart: the "forward" direction is the same for everybody. |
 | The server sends the holes | The client cannot calculate them, because `isHole` depends on the global coordinates. |
 | Factions are swapped for each recipient | Each client sees its own units as `self`, and it cannot tell which seat the others occupy. |
-| Discoverable holes are an option, on by default **(PO)** | `unknownHoles` applies the principles of visibility to the holes. The server sends the holes in sight at each round, and each player remembers them. The engine does not change: the same seed gives the same game between bots, with or without the option. The Python training turns it off, because it reads the holes from `GameInit` once and it would miss the others. |
+| Discoverable holes are an option, on by default **(PO)** | `unknownHoles` applies the principles of visibility to the holes. The server sends the holes in sight at each round, and each player remembers them. The engine does not change: the same seed gives the same game between bots, with or without the option. |
 | Mirrored views are an option, off by default **(PO)** | They make left and right equivalent, but they are complex. The code stays, so that the decision can be revisited. The mirrors are drawn after the map and the units, hence the option does not change the map of a seed. |
 | The names are not sent to the other players | They are known by the host and saved in the recordings. The factions already hide which seat each rival has, and the names would weaken that. |
 
@@ -713,7 +739,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
-| The server is the authority, and everybody connects to it **(PO)** | The host decides the options, and can change them at any time. People, trained AIs and training programs use the same protocol, so there is only one server, which runs either in a tab or in Node.js. |
+| The server is the authority, and everybody connects to it **(PO)** | The host decides the options, and can change them at any time. People, trained AIs and any other program use the same protocol, so there is only one server, which runs either in a tab or in Node.js. |
 | For local play, the server is a tab **(PO)** | Nothing to install, and no port to open. A `BroadcastChannel` was chosen because a tab cannot listen to the network, while any tab of the same site can find the server through it, even if it was opened later, and on `file://` too. A client that gets no answer for 10 seconds gives up. |
 | Own implementation of WebSocket for Node.js | Node.js includes a WebSocket client but not a server. The part of the protocol that is needed takes less than 250 lines, and it does not change over time. |
 | Human and External players are the same thing for the engine | Each remote player has a seat, and a round is played when everybody is ready. The server knows who a player is from its seat, never from what the client says. |
@@ -727,14 +753,14 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | Decision | Rationale |
 |---|---|
 | Bots are isolated by the message boundary **(PO)** | They receive the same messages as any other player, so they cannot see through the fog, nor the intents of the others, and the cheats do not help them. They run together with the server: a separate program for each bot would only add delays. When there are many equivalent choices, the first one in the local coordinates of the bot wins, so the result does not depend on its seat. |
-| The trained models run in plain JavaScript | ONNX.js and tf.js are much larger than the game itself. The model has three small layers, so it needs only a few lines. Checked by replaying six games in Python: 9,391 observations are identical, and the outputs differ by less than 0.00001. A round takes less than 4 ms on a map of length 9. |
-| A trained player draws its actions, instead of always choosing the best one | It was trained in that way. With the current model, always choosing the best action leaves more games unfinished after 200 rounds: out of 30 games each, it wins 23 times instead of 30 against `Passive`, and 9 times instead of 22 against `Fugitive`. On the other hand, it loses 25 times instead of 0 against `Defensive`. Neither way ever wins against `Hunter` and `Aggressive`. |
+| The trained models run in plain JavaScript | ONNX.js and tf.js are much larger than the game itself. The model has three small layers, so it needs only a few lines. The outputs are the same as in PyTorch (they differ by less than 0.0001), and so is the strength of the player. A round with two bots takes about 5 ms on a map of length 9. |
+| A trained player draws its actions, instead of always choosing the best one | It was trained in that way, and its games are less predictable. Measured with the current model against two `Hunter`, 100 games each: 80 victories by drawing, 85 by always choosing the best action. The difference is within the noise. |
 
 ### Recordings and replays
 
 | Decision | Rationale |
 |---|---|
-| Each line contains all the units | Any round can be shown without playing the previous ones. A game of 1000 rounds and 40 units takes about 400 KB. |
+| Each line contains all the units | Any round can be shown without playing the previous ones. A round with 40 units takes about 7 KB. |
 | The visibility is not recorded | The size of the file would be multiplied by the number of players. The replay viewer calculates it from the units and the holes. |
 | A game can be watched only when it is over **(PO)** | A recording shows everything. |
 | The replay viewer asks the server for the recordings | The alternatives were a link to a file, which does not work between two local tabs, or a different way for each server. With a message, the same code works everywhere, and the server can refuse to show a game that is not over. The ID of the game is enough to watch it: it is a random UUID, known by its players and by the host only. |
@@ -743,9 +769,11 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
-| The Python engine is a reference implementation, not a fork | The JS engine is canonical. Python duplicates only what the training needs: conflict resolution, coordinates, fog of war, placement of the units. |
-| All the units share one small policy | One network of about 13K parameters, for all the units and all the players. It can be trained without a GPU. |
-| The recordings of both engines have the same format | If `replay.html` can show a recording, its format is correct. |
-| `train_ppo_js.py` reuses the algorithm of `train_ppo.py` | Only the way of playing the games is different, hence the two engines can be compared. |
-| `train_ppo_js.py` is evaluated against the players of the Python engine | They are much faster, and the policy transfers because the observations have the same format. |
-| The two engines have the same random generator **(PO)** | The same seed gives the same map in both, so that `compare_engines.py` can compare whole games. |
+| The rules are written once, in JavaScript **(PO)** | A rule can be changed in one place, and its effects can be seen on the games and on the trained models. There used to be a second engine in Python, because it was faster than the messages. It was removed after playing the same 6,449 rounds on both, with the same units, owners and results. |
+| The training exchanges bytes through a pipe **(PO)** | Measured with three players at length 9, in rounds per second: 300 with the messages, 800 with the Python engine, 10,000 with the pipe, 23,000 with four processes. The pipe costs almost nothing. Most of the time was spent on JSON texts, on the checks of the arguments (`console.assert`, silenced during a training) and on `Gamer.explore()`, which is now lighter. |
+| The observations of the training are calculated in JavaScript | Otherwise the whole state of the games should travel, and Python should know the map. The price is one more version of the same encoding, kept in line by the tests. |
+| The rules can change during a game, but not during a training **(PO)** | Watching a model that reacts to new rules is instructive. On the contrary, a model trained on rules that change halfway cannot be compared with anything: train one model for each set of rules. |
+| Each unit is an agent, and the reward belongs to its team | Independent PPO is the simplest algorithm of its kind, and a strong baseline. The former program treated the units of a player as consecutive moments of one agent, so the rewards leaked from one unit to another. |
+| All the units share one small policy | One network of about 36K parameters, for all the units and all the players. It can be trained without a GPU. With hidden layers of 64 it plays faster, but it learns less: after the same 100 seconds of training, it wins half of the games against two `Hunter`, instead of most of them. |
+| The rewards are small, compared with the rivals, and partly personal | Measured with 100 seconds of training for each version, then 48 games against two `Hunter`. With `±100` for the result and `+1` for each unit gained, as in the older programs: no victory. With small numbers, compared with the rivals: 38%. With a personal reward for each capture too: 50%. |
+| The training is recorded in the same format as the games | It can be watched in `replay.html`. Passing the tests does not mean that the behaviour is correct. |

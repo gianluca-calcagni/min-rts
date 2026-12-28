@@ -69,7 +69,7 @@ Surprisingly, there are very compelling consequences when the desiderata are ful
 - click on the button "How To Play" to see additional instructions.
 
 # THE SERVER
-A server hosts any number of games, and its host decides all the options. All the players connect in the same way, whether they are people, trained AIs, or training programs. There are two ways to run a server, with the same options and the same commands:
+A server hosts any number of games, and its host decides all the options. All the players connect in the same way, whether they are people, trained AIs, or any other program. There are two ways to run a server, with the same options and the same commands:
 
 | | Who can connect | How to start it |
 |---|---|---|
@@ -93,7 +93,7 @@ In the tab of the server, each option has its own field. They can also be writte
 | `speed` | `speed=1000` | none (paused) | Milliseconds between two rounds. `0` means as fast as possible |
 | `cheats` | `cheats=NoFogOfWar` | none | `NoFogOfWar`, `ShowIntents`, `Invulnerable`, separated by commas. They apply to all the players that connect to the server, and they can also be changed during a game |
 | `record` | `record=true` | `false` | The server saves the whole game into a file: see "Game recording" |
-| `customGames` | `customGames=true` | `false` | Whoever connects can start games with its own options. The training of the AI needs it |
+| `customGames` | `customGames=true` | `false` | Whoever connects can start games with its own options. Such a game is private: the others need its ID to join |
 | `maxWait` | `maxWait=5` | none (forever) | Minutes that a player can keep the others waiting, before a computer player takes its place |
 | `substitute` | `substitute=Hunter` | `Aggressive` | Type of the computer player that takes the place of somebody else |
 | `keepHours` | `keepHours=2` | `24` | Hours before erasing a game that nobody is playing |
@@ -114,6 +114,7 @@ You need [Node.js](https://nodejs.org) (v18+), and nothing else.
 node server_cli.js                                              # only this computer can connect, at http://localhost:8080
 node server_cli.js host=0.0.0.0 players=Human,Human             # the other computers can connect too, and two people play each other
 node server_cli.js players=Human,External                       # a person against a trained AI: see "AI training"
+node server_cli.js rules=myRules.js                             # different rules, which can be edited during the games
 ```
 The players only need the address: the server also gives them the page of the game. These options are for the program only:
 
@@ -122,6 +123,9 @@ The players only need the address: the server also gives them the page of the ga
 | `port` | `8080` | Port of the server. `0` means any port available |
 | `host` | `127.0.0.1` | Address of the network to use. `0.0.0.0` means all of them, so that the other computers can connect |
 | `recordings` | `recordings/` | Folder of the recorded games. The files stay there when the server stops |
+| `rules` | `src/server/rules.js` | File with the rules of the game. Whenever it changes, all the games follow the new rules: see "Trying different rules" |
+| `training` | none | Number of games to play at the same time with one training program, instead of accepting players from the network. It is meant for programs only: see "Batch of games" in docs/ARCHITECTURE.md |
+| `maxRounds` | `200` | Rounds after which a game of a training is stopped |
 
 The connections are not encrypted. To host a server on the internet, put it behind a web server that provides HTTPS and that forwards WebSockets.
 
@@ -147,6 +151,15 @@ Open `replay.html` to watch a recorded game. It works by itself, without any ser
 - the number of units of each player has the same colour as the units
 - keyboard shortcuts: Space or P (play/pause), Right arrow or H (next round), Left arrow (previous round).
 
+The folder `assets/replays/` contains four games to start with. The three players are the same model, trained in 13 minutes by playing against itself (see "AI training"). They were chosen out of 64 games, because they have a winner and they are different from each other:
+
+| Game | Rounds | Winner | What happens |
+|---|---|---|---|
+| `seesaw.jsonl` | 532 | Player 3 | The most balanced one: each player leads for a while, until Player 3 takes over at round 125 |
+| `fierce-battle.jsonl` | 472 | Player 1 | Player 2 dominates, then Player 1 overtakes it at round 147. The rivals capture 84 units from each other |
+| `attrition.jsonl` | 368 | Player 1 | Player 1 has a small advantage for 200 rounds, and it slowly wears the others down |
+| `snowball.jsonl` | 415 | Player 2 | Player 2 takes the lead at round 30, and its advantage never stops growing |
+
 The address of the page has some optional parameters: `server` and `gameId` ask a server for a recorded game, `file` is the URL of a recording on the web, and `showCoords=true` shows the coordinates of the cells.
 
 # FILE STRUCTURE
@@ -167,9 +180,11 @@ src/client/                    — Code of the pages of the player
     clientSideController.js    — The game as seen by the player (rendering, input, local state)
     replayController.js        — Replay logic (recordings, timeline, point of view of each player)
 src/server/                    — Code of the servers
-    domain.js                  — Domain model (game logic, conflict resolution)
+    domain.js                  — Domain model (map, units, rounds, winning condition)
+    rules.js                   — Rules of the game: how the orders given at the same time are resolved
     serverSideController.js    — Server controllers (games, seats of the players, message protocol)
     gameSettings.js            — Options of the host, for both servers
+    gameBatch.js               — Many games at the same time, for the training of the AI
     serverTerminal.js          — Commands of the host, for both servers
     serverPage.js              — Code of server_cli.html
     webSocketServer.js         — WebSocket protocol for Node.js
@@ -179,19 +194,27 @@ src/server/                    — Code of the servers
 styles/
     style.css                  — All visual styling, hex grid layout, animations
     instructions.css           — Styling for instructions.html and events.html
-assets/                        — Font of the game with its license, and pictures: README.md (images/), How To Play (gifs/), event taxonomy (events/)
+assets/                        — Font of the game with its license, and pictures: README.md (images/), How To Play (gifs/), event taxonomy (events/). Recorded games (replays/)
 tests/
     tests.html                 — Test runner page: open it with a browser
     tests.js                   — Automated test suite
 python/
-    minrts/                    — Python game engine + RL training (see "AI Training" section)
-    tests/                     — pytest tests (coordinates, engine, export of the model)
-    ppo_model.pt               — Trained model, as saved by the training. trainedModel.js comes from it
+    minrts/
+        train_ppo.py           — Training of a model
+        rollout.py             — Experience of the training: rewards and advantages
+        policy.py              — The neural network
+        game_batch.py          — Many games at the same time, played by server_cli.js
+        play.py                — Computer player that joins the games of a server
+        observation.py         — What a unit knows, for play.py
+        connection.py          — Connection to a server, and seat of one player
+        export_model.py        — From a trained model to trainedModel.js
+    tests/                     — Tests of the Python side, for pytest
+    ppo_model.pt               — Trained model. trainedModel.js comes from it
 docs/
     ARCHITECTURE.md            — Detailed architecture docs, message protocol, AI training architecture, decisions log
     DESIGN.md                  — UI/UX design reference
     ROADMAP.md                 — What is still to do
-    PROJECT_INSTRUCTIONS.md    — Summary of the project for Claude
+    PROJECT_INSTRUCTIONS.md    — Summary of the project for its AI assistant
 CONTRIBUTING.md                — Coding conventions, testing approach, workflow
 LICENSE                        — GNU Affero General Public License v3.0
 ```
@@ -200,22 +223,38 @@ LICENSE                        — GNU Affero General Public License v3.0
 For a walkthrough of the controls and the keyboard shortcuts, open `instructions.html` in a browser — the same page reached by the **How To Play** button in the top bar. Keeping the instructions in one place avoids drift between the README and the in-game help.
 
 # AI TRAINING
-The project includes a full RL training pipeline. A shared per-unit policy network (~13K parameters) is trained via self-play PPO, outputs are saved as NDJSON recordings, and the recordings play back in `replay.html` unchanged.
+The computer players of type `Trained` follow a small neural network, shared by all their units. A training program improves it by letting it play against itself, with an algorithm called PPO. The rules are written in JavaScript only: the program plays thousands of rounds per second on the same engine as the browser.
 
-## Prerequisites
-```
-pip install torch pytest
-```
-Node.js (v18+) is required for training against the canonical JS engine, and for connecting an AI to a server. Nothing is required for playing against the model of this repository.
+## What to install
+Playing against the trained model needs nothing but the browser. Everything else depends on what you want to do:
 
-## Playing against a trained AI
-Choose `Trained` in the option `players` of the server, e.g. `players=Human,Trained`. It works in the tab of the browser too, because the model is a script like the others (`src/server/trainedModel.js`). It is an early model, meant to show that everything is connected: it usually beats the players that do not fight back, and it loses against `Hunter` and `Aggressive`.
+| What you want to do | What you need |
+|---|---|
+| Play against the trained model, or watch the recorded games | Chrome |
+| Let other computers play against it | [Node.js](https://nodejs.org) (v18+) |
+| Run the model as a separate program | Node.js, Python (v3.8+), `numpy`, `torch` |
+| Train a new model | Node.js, Python, `numpy`, `torch` |
+| Export a new model to the game | Python |
+| Run the Python tests | Node.js, Python, `numpy`, `torch`, `pytest` |
 
-After training a new model, export it so that the players of type `Trained` use it. This does not need PyTorch:
+To install the Python packages, write `pip install numpy torch pytest`. No GPU is needed.
+
+**On a Mac with Homebrew**, `brew install node pytorch` is enough for everything except the tests. In that case, write `$(brew --prefix pytorch)/libexec/bin/python3` instead of `python` in the commands below.
+
+**Without installing Node.js**: Visual Studio Code contains its own copy. On a Mac, write this before the commands of the training and of the tests:
 ```
-cd python
-python -m minrts.export_model ppo_model.pt
+ELECTRON_RUN_AS_NODE=1 MINRTS_NODE="/Applications/Visual Studio Code.app/Contents/MacOS/Code"
 ```
+The variable `MINRTS_NODE` tells the Python programs where Node.js is, whenever the command `node` is not in your path.
+
+## Playing against the trained model
+1. Open `index.html` with Chrome and click on "Play locally". The server opens in another tab.
+2. In the tab of the server, look for the option `players`. Leave `Human` in the first list, then choose `Trained` in the second one, and in the third one too if you want two of them.
+3. Go back to the tab of the game, click on "New game", then on "Play ▶".
+
+As a shortcut, open `server_cli.html?players=Human,Trained,Trained` instead of the first two steps, then open `index.html` and click on "Play locally". To host the game for other computers, run `node server_cli.js host=0.0.0.0 players=Human,Trained,Trained`: see "Hosting a server".
+
+The model has learnt by playing against itself for 13 minutes, always with three players on the default map. It beats all the other computer players: 99% of the games against two `Aggressive`, 80% against two `Hunter`. It can play with any other option, but it has never seen other maps. Its units are good at fighting one by one, but they do not follow a common plan: do not expect a pincer or an ambush. See "Training" in docs/ROADMAP.md.
 
 ## Connecting an AI to a server
 An AI can also be a separate program, running on any computer. Start a server with a seat for it, then let it take its seat:
@@ -226,73 +265,35 @@ node server_cli.js players=Human,External
 cd python
 python -m minrts.play --model ppo_model.pt
 ```
-Finally, open http://localhost:8080 and play. This is the way to try a model without exporting it. Without `--model` the AI moves randomly, and PyTorch is not needed. Use `--server` to play on another computer, `--game` to join a specific game, `--name` to choose a name, and `--games` to play many of them. With `players=External,External` two AIs play each other.
+Finally, open http://localhost:8080 and play. This is the way to try a model without exporting it. Without `--model` the AI moves randomly, and it needs no Python package. Use `--server` to play on another computer, `--game` to join a specific game, `--name` to choose a name, and `--games` to play many of them. With `players=External,External` two AIs play each other.
 
 Any program can play in the same way: see "Message protocol" in docs/ARCHITECTURE.md.
 
-## Training against the Python engine (fast iteration)
+## Training a new model
 ```
 cd python
-python -m minrts.train_ppo --map-length 9 --num-players 2 --epochs 200
+python -m minrts.train_ppo
 ```
-This trains entirely in-process using `python/minrts/engine.py`. Recordings are saved to `recordings/ppo_epoch_*.jsonl` at the `--record-every` interval. Open any of them in `replay.html` to watch the agent's progress.
+The arguments without dashes are the options of the server, e.g. `players=External,External` for two players only. With the default options it takes less than 15 minutes on an Apple M4, even when other programs are busy. Use `--help` to see all the others: the most useful are `--epochs` (how long to train), `--games` (games at the same time), `--workers` (programs that play them, better if fewer than the cores of your computer) and `--output` (folder of the results, `python/recordings/` by default). A folder that already contains a model is refused, so nothing is lost by mistake.
 
-## Training against the JS engine (canonical)
+The folder of the results contains the model (`ppo_model.pt`), the metrics (`metrics.json`), a copy of the rules (`rules.js`), and the folder `final-games` with four games that the final model plays against itself: open them in `replay.html`. From time to time the program saves a checkpoint, in a folder of its own: the model of that moment, one game, and in the metrics the share of the games won against two `Drunkard`, `Aggressive` and `Hunter`.
+
+To let the players of type `Trained` use the new model, copy it to `python/ppo_model.pt`, then export it. Reload the tab of the server afterwards, because it erases its games but it loads the new model:
 ```
 cd python
-python -m minrts.train_ppo_js --scripts-dir /path/to/this/repo \
-    --map-length 9 --num-players 2 --epochs 200
+python -m minrts.export_model ppo_model.pt
 ```
-This starts a private `server_cli.js`, and all the games are played there: each player has its own connection, as any other player does. Slower than the Python engine, but it uses the canonical rules. Recommended for final training runs and for comparing against browser gameplay.
+
+## Trying different rules
+All the rules about conflicts, attacks and defences are in `src/server/rules.js`. Copy that file, edit the copy, then:
+- **Watch the effects during a game**: run `node server_cli.js rules=myRules.js players=Human,Trained,Trained`, and keep editing the file. Whenever you save it, all the games follow the new rules from the next round on. In the tab of the server, click on "Change the rules" and choose the file, each time that you edit it.
+- **Train a model on them**: run `python -m minrts.train_ppo --output recordings/my-rules rules=../myRules.js`. The training keeps its own copy, so the rules never change halfway.
+
+The new rules are tried on some small games before being used. If there is a mistake, or if they leave the outcome of some orders undecided, the server tells you and it keeps the previous ones. Choose only files that you trust, because they are programs. In a tab, rules that never end freeze the page.
 
 ## Running tests
 ```
 cd python
-python -m pytest tests/ -v
+python -m pytest tests/
 ```
-Covers coordinate math, canonical wrapping, random numbers, conflict resolution, visibility, full random-game smoke tests, and the export of the model.
-
-## Engine comparison
-```
-python -m minrts.compare_engines --scripts-dir /path/to/this/repo --num-games 5
-```
-Plays the same games on both engines and compares unit positions round-by-round: they must be identical. It needs Node.js. See "Engine comparison" in docs/ARCHITECTURE.md.
-
-## File layout (Python side)
-| File | Purpose |
-|---|---|
-| `engine.py` | Reference implementation of the game engine |
-| `coords.py` | Coordinate math (Compass, canonical coordinates, translations) |
-| `prng.py` | Random numbers, the same as in the JS engine |
-| `observation.py` | Observation encoding (19-cell neighborhood, rotated to player frame) |
-| `policy.py` | REINFORCE policy network |
-| `recording.py` | NDJSON writer matching the JS recording format |
-| `train.py` | REINFORCE self-play training loop |
-| `train_ppo.py` | PPO self-play training loop (Python engine) |
-| `train_ppo_js.py` | PPO self-play training loop (JS engine via `server_cli.js`) |
-| `connection.py` | Connection to a server, and seat of one player |
-| `js_bridge.py` | `JSGameEngine`: whole games on a server, private by default, for the training |
-| `play.py` | Computer player that joins the games of a server |
-| `export_model.py` | Exports a trained model to `trainedModel.js`, for the players of type `Trained` |
-| `compare_engines.py` | Engine comparison driver |
-
-# REMARKS
-- the color palette is color-blind friendly
-- units have no name: each one is identified by its own emoticon, assigned deterministically from the game seed so that replays are visually identical across runs
-- units bump towards the next cell when their actions are blocked, and also when they capture or defend another unit. A captured unit flashes with the colours of both players
-- CSS3 animations are used to help the visualization of all unit's movements
-- a player can see what the visible units have just done, but never what they are about to do
-- neutral units seen in the past are shown as pale ghosts in the fog, but they may not be there anymore. A ghost also reveals who has just captured one of your units out of sight
-
-# FUTURE WORK
-The game, the servers, the replay viewer, and the connection with the AI are complete. The current trained model is only a first attempt: its training is on hold, and it will be resumed in the future. See docs/ROADMAP.md for what is still to do. There are no plans for a commercial version of this game.
-
-# LICENSE
-MIN-RTS is released under the **GNU Affero General Public License v3.0** (AGPL-3.0). See the `LICENSE` file for the full text.
-
-In plain English: you can download it, play with it, modify it, and share your modifications — as long as anyone you distribute it to (including users interacting with it over a network) gets the same freedoms and access to the modified source code. Commercial forks are permitted but they must also be AGPL-3.0, which effectively rules out closed-source commercial redistribution. The standard FSF network-use clause closes the "SaaS loophole": if you run a modified version on a public server, you must make the modified source available to its users. In that case, change the link "Source code" in `index.html` and in `instructions.html`, so that it leads to your version.
-
-The font [IBM Plex Sans](https://github.com/IBM/plex) has its own license, the SIL Open Font License 1.1: see `assets/fonts/OFL.txt`. The emoticons are text, drawn by the device of each player. In the screenshot and in the gifs they are drawn with [Noto Color Emoji](https://github.com/googlefonts/noto-emoji), which has the same license.
-
-# WHO I AM
-My name is Gianluca Calcagni, born in Italy, with a Master of Science in Mathematics. I am currently (2026) working in IT as a consultant with the role of Salesforce Certified Technical Architect. My opinions do not reflect the opinions of my employer or my customers. Feel free to contact me on [Twitter](https://x.com/gclazio) or [Linkedin](https://www.linkedin.com/in/gianluca-calcagni-72a91950/).
+They cover the games played by the training, the observations, the rewards, the connection to a server, the edited rules, and the export of the model. The tests that need Node.js or PyTorch are skipped when these are not installed. The rules of the game are tested by `tests/tests.html`.

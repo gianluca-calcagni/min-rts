@@ -29,7 +29,7 @@ class Recording { // A recorded game: its start, and all its rounds. The coordin
         this.rounds = records.filter( function( record ) { return record.type === "round"; } );
 
         // Decide the emoticon of each unit //
-        /* The unit IDs of the older recordings, and of those made by the Python engine, are not emoticons */
+        /* The unit IDs of the older recordings are not emoticons */
         let areIdsEmojis = this.header.version >= 2;
         this.header.units.forEach( function( unit, index ) {
             this.unitLabels[ unit.id ] = unit.emoji || ( areIdsEmojis ? unit.id : unitEmojis[ index % unitEmojis.length ] );

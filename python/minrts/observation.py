@@ -1,167 +1,114 @@
 """
-Observation encoding for MIN-RTS RL training.
-Encodes a unit's local hex neighborhood into a flat feature vector.
+What a unit knows, for the programs that join a server as any other player does (play.py).
 
-Observation space (per unit):
-  19 cells × 7 features = 133
-  + 7 (previous intent direction one-hot)
-  = 140 features total
-
-Cell features (7 per cell):
-  [0] empty
-  [1] friendly unit
-  [2] enemy unit
-  [3] hole
-  [4] fog (not visible)
-  [5] has friendly intent toward this cell
-  [6] has enemy intent toward this cell
-
-The observation is rotated into the player's local coordinate frame so that
-the policy sees the same spatial layout regardless of which player it controls.
-Ring-1 cells are rotated by `player.rotation` positions; ring-2 by `rotation*2`.
-Actions are also interpreted in the player's local frame.
+It must always be the same as Bot.getObservation() in bots.js. The training does not use
+this file: its observations come from the JS side, together with the games.
+See "Observation space" in docs/ARCHITECTURE.md.
 """
 
-from .engine import Game, Unit, Player
+# Cells around a unit, in local coordinates: first those next to it, then those two steps
+# away, clockwise from north-east
+_NEAR = [(0, 1), (1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1)]
+_FAR = [(-1, 2), (0, 2), (1, 1), (2, 0), (2, -1), (2, -2),
+        (1, -2), (0, -2), (-1, -1), (-2, 0), (-2, 1), (-2, 2)]
+
+_DIRECTIONS = ["north-east", "east", "south-east", "south-west", "west", "north-west"]
 
 
-def _get_observation_cells(unit: Unit):
-    """Returns list of 19 cells in the player's local frame order.
-    Index 0 = self, then ring-1 (6 cells rotated), then ring-2 (12 cells rotated).
-    Rotation ensures that each player's "forward" maps to the same observation index."""
-    rotation = unit.current_player.rotation  # 0, 2, or 4 for hex maps
+class Observer:
+    """The eyes of one player. All the coordinates are those of the messages it receives."""
 
-    cells = [unit.current_cell]
+    def __init__(self, game_init: dict):
+        """Start from the first message of the server."""
+        self._length = game_init["mapConfig"]["length"]
+        shape = game_init["mapConfig"]["shape"]
+        self._is_hexagon = "Hexagon" in shape
 
-    # Ring 1: 6 adjacent cells, rotated so player's local-North is at index 0
-    adj = unit.current_cell.get_adjacent_cells()
-    for i in range(6):
-        cells.append(adj[(i + rotation) % 6])
-
-    # Ring 2: 12 cells at distance 2, rotated correspondingly
-    # Ring-2 has 2 cells per sextant, so rotate by rotation*2
-    ring2 = unit.current_cell._get_cells_with_distance(2)
-    offset = rotation * 2
-    for i in range(12):
-        cells.append(ring2[(i + offset) % 12])
-
-    return cells
-
-
-def build_unit_observation(unit: Unit, game: Game) -> list[float]:
-    """Build a 140-dimensional observation vector for a single unit.
-
-    The observation is from the unit's owner's perspective:
-    - friendly = same player as unit
-    - enemy = different player
-    - Spatial layout is rotated to the player's local frame.
-    - Intent features use the PREVIOUS round's intents (what happened last turn),
-      not the partially-built current round.
-    """
-    # Build visibility map without mutating the cached one
-    visible_map = dict(unit.get_visible_cells_map())
-    visible_map[unit.current_cell.id] = unit.current_cell
-
-    # Build intent maps from the PREVIOUS round (complete, consistent data)
-    friendly_intent_cells = set()
-    enemy_intent_cells = set()
-    if game._previous_round is not None:
-        for intent in game._previous_round.intents.values():
-            target_id = intent.step.next_cell.id
-            if intent.unit.current_player.id == unit.current_player.id:
-                friendly_intent_cells.add(target_id)
-            else:
-                # Only show enemy intents if the intent's unit was visible
-                if intent.unit.current_cell.id in visible_map:
-                    enemy_intent_cells.add(target_id)
-
-    obs_cells = _get_observation_cells(unit)
-    features = []
-
-    for cell in obs_cells:
-        if cell.is_hole:
-            features.extend([0, 0, 0, 1, 0, 0, 0])
-        elif cell.id not in visible_map:
-            features.extend([0, 0, 0, 0, 1, 0, 0])
-        elif cell.current_unit is None:
-            fi = 1.0 if cell.id in friendly_intent_cells else 0.0
-            ei = 1.0 if cell.id in enemy_intent_cells else 0.0
-            features.extend([1, 0, 0, 0, 0, fi, ei])
-        elif cell.current_unit.current_player.id == unit.current_player.id:
-            fi = 1.0 if cell.id in friendly_intent_cells else 0.0
-            ei = 1.0 if cell.id in enemy_intent_cells else 0.0
-            features.extend([0, 1, 0, 0, 0, fi, ei])
+        # The steps that bring back to the map whoever goes beyond one of its edges
+        length, diameter = self._length, 2 * self._length - 1
+        if self._is_hexagon:
+            step = (length, length - 1) if shape == "Hexagon" else (length - 1, length)
+            self._returns = [(0, 0)]
+            for _ in range(6):
+                self._returns.append(step)
+                step = (step[0] + step[1], -step[0])    # rotate by 60 degrees
         else:
-            fi = 1.0 if cell.id in friendly_intent_cells else 0.0
-            ei = 1.0 if cell.id in enemy_intent_cells else 0.0
-            features.extend([0, 0, 1, 0, 0, fi, ei])
+            self._returns = [(x, y) for x in (0, diameter, -diameter) for y in (0, diameter, -diameter)]
 
-    # Append previous intent direction (one-hot, 7 values: hold + 6 directions)
-    # Uses previous_intent (what this unit did last round), since current_intent
-    # is not yet set at observation time.
-    direction_onehot = [0.0] * 7
-    prev = unit.previous_intent
-    if prev is not None:
-        dir_name = prev.step.direction.value
-        # Map direction to local-frame index using player rotation
-        dir_map = {
-            "north": -1,       # hold — special
-            "north-east": 0,
-            "east": 1,
-            "south-east": 2,
-            "south-west": 3,
-            "west": 4,
-            "north-west": 5,
-        }
-        global_idx = dir_map.get(dir_name, -1)
-        if global_idx == -1:
-            direction_onehot[0] = 1.0  # hold
-        else:
-            # Rotate to local frame: subtract player rotation
-            local_idx = (global_idx - unit.current_player.rotation) % 6
-            direction_onehot[local_idx + 1] = 1.0  # +1 because slot 0 is hold
-    else:
-        direction_onehot[0] = 1.0  # hold (no previous intent)
-    features.extend(direction_onehot)
+        self._holes = set()
+        self._add_holes(game_init["holeCells"])
+        self.update(game_init["initialState"])
 
-    assert len(features) == 140, f"Expected 140 features, got {len(features)}"
-    return features
+    def _add_holes(self, cell_ids: list) -> None:
+        self._holes.update(tuple(map(int, cell_id.split(","))) for cell_id in cell_ids)
 
+    def _is_inside(self, x: int, y: int) -> bool:
+        return max(abs(x), abs(y), abs(x + y) if self._is_hexagon else 0) < self._length
 
-def build_all_observations(game: Game, player: Player) -> dict[str, list[float]]:
-    """Build observations for all units owned by a player.
-    Returns dict: unit_id → 140-dim feature vector."""
-    obs = {}
-    for unit_id, unit in player.units.items():
-        obs[unit_id] = build_unit_observation(unit, game)
-    return obs
+    def _get_cell(self, x: int, y: int) -> tuple:
+        """The map has no borders: whoever crosses an edge comes back from the other side."""
+        return next((x + dx, y + dy) for dx, dy in self._returns if self._is_inside(x + dx, y + dy))
 
+    def update(self, state: dict) -> None:
+        """Take note of the result of a round."""
+        self._add_holes(state["visibleHoles"])
+        self._units = {(unit["x"], unit["y"]): unit for unit in state["visibleUnits"]}
+        self._events = {event["unitId"]: event for event in state["events"]}
+        self._friendly_targets = {(event["toX"], event["toY"]) for unit in self._units.values()
+                                  if unit["isFriendly"] and (event := self._events.get(unit["unitId"]))}
 
-# Action space: 7 actions
-# 0 = Hold, 1-6 = move in direction (player-local frame)
-# The mapping is: action i (1-6) → adjacent cell at ring-1 index (i-1),
-# which after rotation corresponds to the player's local direction.
-# In order: north-east, east, south-east, south-west, west, north-west.
-ACTION_HOLD = 0
+    def observe(self, unit: dict) -> list:
+        """What one of the friendly units knows: 140 numbers, either 0 or 1."""
+        x, y = unit["x"], unit["y"]
+        near = [self._get_cell(x + dx, y + dy) for dx, dy in _NEAR]
+        far = [self._get_cell(x + dx, y + dy) for dx, dy in _FAR]
 
+        # A unit sees up to two steps away, but not through the holes
+        visible = {(x, y)}
+        for cell in near:
+            if cell not in self._holes:
+                visible.add(cell)
+                visible.update(self._get_cell(cell[0] + dx, cell[1] + dy) for dx, dy in _NEAR)
+        visible -= self._holes
 
-def apply_action(unit: Unit, action: int, game: Game):
-    """Apply an action (0-6) to a unit by setting the appropriate intent.
+        enemy_targets = set()
+        for cell in visible:
+            other = self._units.get(cell)
+            event = self._events.get(other["unitId"]) if other and not other["isFriendly"] else None
+            if event:
+                enemy_targets.add((event["toX"], event["toY"]))
 
-    Actions are in the player's local frame. Action 1 means "move toward
-    the cell at observation ring-1 index 0", which is the player's local north-east
-    (global adj index = rotation).
-    """
-    if action == 0:
-        unit.set_hold_intent()
-    else:
-        ordered_adj = unit.current_cell.get_adjacent_cells()
-        rotation = unit.current_player.rotation
-        # Action i (1-6) maps to local direction index (i-1),
-        # which in the global adjacency list is at (i-1 + rotation) % 6
-        global_idx = (action - 1 + rotation) % 6
-        target_cell = ordered_adj[global_idx]
-        if target_cell.is_hole:
-            unit.set_hold_intent()
-        else:
-            unit.set_target_intent(target_cell)
+        # Seven numbers for each cell: empty, friendly unit, enemy unit, hole, fog,
+        # targeted by a friendly unit, targeted by an enemy
+        numbers = []
+        for cell in [(x, y)] + near + far:
+            is_visible = cell in visible
+            other = self._units.get(cell)
+            numbers += [
+                is_visible and not other,
+                is_visible and bool(other) and other["isFriendly"],
+                is_visible and bool(other) and not other["isFriendly"],
+                cell in self._holes,
+                cell not in self._holes and not is_visible,
+                is_visible and cell in self._friendly_targets,
+                is_visible and cell in enemy_targets,
+            ]
+
+        # Seven more numbers for the last step of the unit: either it held, or its direction
+        event = self._events.get(unit["unitId"])
+        last_direction = event["direction"] if event else None
+        numbers.append(last_direction not in _DIRECTIONS)
+        numbers += [direction == last_direction for direction in _DIRECTIONS]
+        return [int(number) for number in numbers]
+
+    def get_command(self, unit: dict, action: int) -> dict:
+        """Translate an action into a command for the server: 0 is to hold, 1-6 are the
+        directions clockwise from north-east. Whoever wants to enter a hole holds too, as in
+        the training: the server would look for a way around it."""
+        x, y = unit["x"], unit["y"]
+        if action > 0:
+            dx, dy = _NEAR[action - 1]
+            x, y = self._get_cell(x + dx, y + dy)
+        if action == 0 or (x, y) in self._holes:
+            return {"unitId": unit["unitId"], "commandType": "Hold"}
+        return {"unitId": unit["unitId"], "commandType": "Move", "targetX": x, "targetY": y}

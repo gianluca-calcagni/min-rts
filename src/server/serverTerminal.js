@@ -51,6 +51,28 @@ class ServerTerminal { // The command line of a server //
         this.#getURL = getURL;
     }
 
+    // FUNCTIONS //
+    static getGameLabel( game ) { // Describes a game in one line //
+        console.assert( game, "Null argument found on function", game );
+        return GameServer.getShortId( game.controller.gameId ) + "  round " + game.controller.game.roundCounter + "  " + game.getState() + "  " + ServerTerminal.getPlayersLabel( game );
+    }
+    static getRecordingLabel( recording ) { // Describes a recording in one line //
+        console.assert( recording, "Null argument found on function", recording );
+        return GameServer.getShortId( recording.gameId ) + "  " + new Date( recording.time ).toLocaleString();
+    }
+    static getPlayersLabel( game ) { // Describes the players of a game. The computer players are always there //
+        console.assert( game, "Null argument found on function", game );
+        let controller = game.controller;
+        return Object.values( controller.game.players ).filter( function( gamer ) {
+            return gamer.faction !== Faction.Neutral;
+        } ).map( function( gamer, index ) {
+            let seat = game.seats.find( function( seat ) { return seat.playerId === gamer.id; } );
+            let name = gamer.name === GameSettings.getDefaultName( index ) ? "" : " \"" + gamer.name + "\"";
+            let absence = !seat || seat.client ? "" : seat.isTaken ? " (left)" : " (free seat)";
+            return gamer.id + " " + gamer.type + name + absence;
+        } ).join( ", " );
+    }
+
     // METHODS //
     execute( line ) { // Executes a command. If something is wrong, then the reason is printed //
         console.assert( typeof line === "string", "Invalid argument found on method", this, line );
@@ -142,27 +164,5 @@ class ServerTerminal { // The command line of a server //
         recordings.slice( 0, ServerTerminal.MAX_RECORDINGS ).forEach( function( recording ) {
             this.#print( ServerTerminal.getRecordingLabel( recording ), this.#getURL( "replay.html", recording.gameId ) );
         }, this );
-    }
-
-    // FUNCTIONS //
-    static getGameLabel( game ) { // Describes a game in one line //
-        console.assert( game, "Null argument found on function", game );
-        return GameServer.getShortId( game.controller.gameId ) + "  round " + game.controller.game.roundCounter + "  " + game.getState() + "  " + ServerTerminal.getPlayersLabel( game );
-    }
-    static getRecordingLabel( recording ) { // Describes a recording in one line //
-        console.assert( recording, "Null argument found on function", recording );
-        return GameServer.getShortId( recording.gameId ) + "  " + new Date( recording.time ).toLocaleString();
-    }
-    static getPlayersLabel( game ) { // Describes the players of a game. The computer players are always there //
-        console.assert( game, "Null argument found on function", game );
-        let controller = game.controller;
-        return Object.values( controller.game.players ).filter( function( gamer ) {
-            return gamer.faction !== Faction.Neutral;
-        } ).map( function( gamer, index ) {
-            let seat = game.seats.find( function( seat ) { return seat.playerId === gamer.id; } );
-            let name = gamer.name === GameSettings.getDefaultName( index ) ? "" : " \"" + gamer.name + "\"";
-            let absence = !seat || seat.client ? "" : seat.isTaken ? " (left)" : " (free seat)";
-            return gamer.id + " " + gamer.type + name + absence;
-        } ).join( ", " );
     }
 }

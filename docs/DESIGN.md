@@ -54,7 +54,6 @@ The names of the colours exist in the `:root` block of `style.css` only. There, 
 | Order | Yellow | `#F0E442` | What a piece is about to do, and nothing else on the board. Also the titles of the How To Play page |
 | Worked | Light green | `#2FC79A` | A piece has just captured or defended the next one. The moves do not need it: their trail has the colour of the piece. It is a lighter shade of the bluish green of the palette, which is too dark for this floor |
 | Stopped | Pale grey | `#D9D2C8` | The last order of a piece was denied. Also the empty cells that nobody could enter |
-| Ally | Blue | `#0072B2` | Free, so it can be used for allied players. Not implemented yet. |
 | Gain / loss | Sky blue / vermillion | `#56B4E9` / `#D55E00` | Change of the unit counter after a round with more / fewer units, and final banner. No change, no colour |
 | Visible cells | Slate | `#606772` / `#59606A` / `#4A505A` | Below a piece of the player, next to one, and any other |
 | Visited fog | Dark slate | `#2A2F36` | Cells out of sight that the player has seen in the past |
@@ -146,10 +145,10 @@ The page of the game has only three parameters, listed in README.md: which serve
 The server page (`server_cli.html`) is a tool rather than a part of the game, so it is plain: the options of the next games on the left, the running games and the terminal on the right. It never shows what happens inside a game, so that a player cannot learn anything from it.
 
 Design rules:
-- Each field and each button executes a command of the terminal, which is printed as if the host had written it. Hence the page teaches its own commands, and it can do nothing more than `server_cli.js`.
+- Each field and each button executes a command of the terminal, which is printed as if the host had written it. Hence the page teaches its own commands, and it can do nothing more than `server_cli.js`. The only exception is "Change the rules": a page cannot open a file by its name, so there is no command for it. The result is printed anyway.
 - The options are saved in the URL of the page, only when different from the default. The page can be refreshed, and added to the bookmarks.
 - A wrong value is never accepted: the terminal explains why, and the field goes back to the previous one.
-- The options apply to the next games. Only the cheats can be changed during a game.
+- The options apply to the next games. Only the cheats and the rules can be changed during a game.
 
 The recorded games are listed below the others, as links to the replay viewer. The list is not there until something has been recorded.
 

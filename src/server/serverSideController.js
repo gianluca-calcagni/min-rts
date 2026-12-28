@@ -21,6 +21,7 @@ class ServerController { // Manages one game. It does not know who is connected:
     bots;                      // map: playerId → Bot
     roundEvents = [];          // list of GameEvent of the last round, in global coordinates
     #isHeaderWritten = false;  // true if the recording contains the start of the game
+    #recordedRules;            // the last rules mentioned in the recording
     #sendMessage;              // function that delivers a message to a remote player, given the message and the ID of the player
 
     // CONSTRUCTOR //
@@ -52,7 +53,7 @@ class ServerController { // Manages one game. It does not know who is connected:
         // Create the game (with optional seed for deterministic PRNG) //
         let resourcePattern = config.resourcePattern || Game.Pattern.Kaleido;
         let seed = config.seed;
-        this.game = new Game( gamers, map, resourcePattern, seed );
+        this.game = new Game( gamers, map, resourcePattern, seed, config.rules );
         if ( config.mirroredViews ) this.game.mirrorPlayers();
         this.gameId = config.gameId || generateUUID();
         this.unknownHoles = !!config.unknownHoles;
@@ -140,9 +141,14 @@ class ServerController { // Manages one game. It does not know who is connected:
         };
     }
 
+    areAllHolesKnown( playerId ) { // Check if a player knows all the holes since the beginning //
+        console.assert( playerId, "Null argument found on method", this, playerId );
+        return !this.unknownHoles || !!this.getCheats( playerId )[ Game.Cheat.NoFogOfWar ];
+    }
+
     getKnownHoles( playerId ) { // Get the holes that a player knows: either all of them, or only those discovered so far //
         console.assert( playerId, "Null argument found on method", this, playerId );
-        let areAllKnown = !this.unknownHoles || this.getCheats( playerId )[ Game.Cheat.NoFogOfWar ];
+        let areAllKnown = this.areAllHolesKnown( playerId );
         return Object.values( this.game.map.cells ).filter( function( cell ) {
             return cell.isHole && ( areAllKnown || cell.visitingPlayers[ playerId ] );
         } );
@@ -305,6 +311,11 @@ class ServerController { // Manages one game. It does not know who is connected:
         }, playerId );
     }
 
+    setRules( rules ) { // Change the rules of this game, from the next round on //
+        console.assert( rules, "Null argument found on method", this, rules );
+        this.game.rules = rules;
+    }
+
     // RECORDING //
 
     recordHeader() { // Write the start of the game into the recording, if any. It happens at the first round only, when all the players have joined //
@@ -321,6 +332,7 @@ class ServerController { // Manages one game. It does not know who is connected:
 
     buildHeaderRecord() { // Build the NDJSON header line (game config, players, initial units in global coords) //
         let game = this.game;
+        this.#recordedRules = game.rules;
 
         let players = [];
         for ( let playerId in game.players ) {
@@ -356,7 +368,8 @@ class ServerController { // Manages one game. It does not know who is connected:
                 degreesOfFreedom: game.map.degreesOfFreedom,
                 resourcePattern: game.resourcePattern,
                 seed: this.seed,
-                unknownHoles: this.unknownHoles
+                unknownHoles: this.unknownHoles,
+                rules: Rule.getFingerprint( game.rules )
             },
             players: players,
             units: this.buildUnitRecords(),
@@ -401,12 +414,19 @@ class ServerController { // Manages one game. It does not know who is connected:
             });
         }
 
-        return {
+        let record = {
             type: "round",
             n: game.roundCounter,
             units: this.buildUnitRecords(),
             intents: intents
         };
+
+        // Take note of the new rules, if they have just changed //
+        if ( this.#recordedRules && this.#recordedRules !== game.rules ) {
+            record.rules = Rule.getFingerprint( game.rules );
+            this.#recordedRules = game.rules;
+        }
+        return record;
     }
 
     // ROUND RESULT //
@@ -620,10 +640,11 @@ class HostedGame { // One of the games of a server, together with its players //
     }
 }
 
-class GameServer { // Hosts many games at the same time. The host decides the options, and all the players connect in the same way: people, trained AIs, and training programs //
+class GameServer { // Hosts many games at the same time. The host decides the options, and all the players connect in the same way: people, trained AIs, and any other program //
     // INSTANCE PROPERTIES //
     games = {};      // map: gameId → HostedGame
     settings;        // the GameSettings of the next games
+    rules = gameRules; // the rules of all the games. See rules.js
     #log;            // function that receives a short text about what has just happened
     #archive;        // where the recordings are: an object with the methods createRecorder( gameId ), getRecordings(), and read( gameId, onRead )
 
@@ -724,11 +745,19 @@ class GameServer { // Hosts many games at the same time. The host decides the op
             if ( message.type === "GameInit" ) message.seatKey = seat ? seat.key : null;
             if ( seat && seat.client ) seat.client.connection.send( message );
         }, settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
-        controller.startGame( { ...settings.getGameConfig(), gameId: gameId } );
+        controller.startGame( { ...settings.getGameConfig(), gameId: gameId, rules: this.rules } );
         game = new HostedGame( controller, isCustom );
         this.games[ gameId ] = game;
         this.#logGame( game, "started with seed " + controller.seed );
         return game;
+    }
+    changeRules( text ) { // Changes the rules of all the games, including those in progress. The argument is the text of a file such as rules.js. If it is not valid, it throws an error and nothing changes //
+        console.assert( typeof text === "string", "Invalid argument found on method", this, text );
+        this.rules = Rule.read( text );
+        for ( let gameId in this.games ) {
+            this.games[ gameId ].controller.setRules( this.rules );
+        }
+        this.#log( "All the games follow the rules " + Rule.getFingerprint( this.rules ) + " from the next round on" );
     }
     removeFromGame( client ) { // Takes note that a client has left its game, if any. Its seat is still reserved //
         console.assert( client, "Null argument found on method", this, client );

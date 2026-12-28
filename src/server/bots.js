@@ -44,6 +44,13 @@ class Bot { // A computer player. It decides the next step of its units accordin
         if ( type === Bot.Type.Trained ) this.network = new NeuralNetwork( trainedModel );
     }
 
+    // FUNCTIONS //
+    static getTurnsNumber( headingA, headingB ) { // Gets the number of turns between two headings //
+        console.assert( Number.isInteger(headingA) && Number.isInteger(headingB), "Invalid argument found on function", headingA, headingB );
+        let turnsNumber = Math.abs( headingA - headingB );
+        return Math.min( turnsNumber, 6 - turnsNumber );
+    }
+
     // METHODS //
     getCommands( roundResult ) { // Gets the commands for the next round. The units without a command will hold //
         console.assert( roundResult, "Null argument found on method", this, roundResult );
@@ -154,7 +161,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
     }
     getObservation( unit ) { // Gets what a unit knows, as a list of numbers for the neural network //
         console.assert( unit, "Null argument found on method", this, unit );
-        /* REMARK: the network has learnt this exact encoding, so it must always match python/minrts/observation.py */
+        /* REMARK: the network has learnt this exact encoding, so it must always match BatchPlayer.observe(), used by the training, and python/minrts/observation.py. The tests compare them */
         let bot = this;
         let observedCellIds = this.getObservedCellIds( unit );
         let visibleCellIds = {};
@@ -253,12 +260,5 @@ class Bot { // A computer player. It decides the next step of its units accordin
             } );
         }
         return Object.values( visibleCells );
-    }
-
-    // FUNCTIONS //
-    static getTurnsNumber( headingA, headingB ) { // Gets the number of turns between two headings //
-        console.assert( Number.isInteger(headingA) && Number.isInteger(headingB), "Invalid argument found on function", headingA, headingB );
-        let turnsNumber = Math.abs( headingA - headingB );
-        return Math.min( turnsNumber, 6 - turnsNumber );
     }
 }

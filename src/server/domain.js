@@ -1,6 +1,6 @@
 "use strict";
 
-// Server (domain.js): Game     Map     Cell     Unit     Round     Intent     Gamer
+// Server (domain.js): Game     Map     Cell     Unit     Round     Intent     Gamer      Rule
 // Client:             Play     Board   Position Piece    Order     Command    Pathfinder
 // Shared (utils.js):  Compass  Faction GameEvent         SeededRandom
 
@@ -8,7 +8,7 @@
 
 // CLASSES //
 
-class Cell { // Represents an internal cell of some map. Only cells can be occupied or visited by units
+class Cell { // Represents an internal cell of some map. Only cells can be occupied or visited by units //
     // INSTANCE PROPERTIES //
     parentMap; // reference to the parent map
     id;  // ID of this cell, depending on its coordinates
@@ -28,7 +28,7 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
         this.id = id;
         this.x = x;
         this.y = y;
-        this.isHole = Map.isHole( x, y, map.degreesOfFreedom );
+        this.isHole = isHole( x, y, map.degreesOfFreedom );
     }
 
     // METHODS //
@@ -128,7 +128,7 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     }
 }
 
-class Map { // A map is composed by cells in a tabular grid, forming rows and columns. The cells are tiling the map. Some cells are "canonical", while the rest are repetitions of the cells
+class Map { // A map is composed by cells in a tabular grid, forming rows and columns. The cells are tiling the map. Some cells are "canonical", while the rest are repetitions of the cells //
     // INSTANCE PROPERTIES //
     length; // length of this map
     shape;  // shape of this map
@@ -141,14 +141,6 @@ class Map { // A map is composed by cells in a tabular grid, forming rows and co
     // STATIC PROPERTIES //
     static Shape = MapShape; // shapes of the maps. They are shared with the client: see utils.js
     static DegreesOfFreedom = MapDegreesOfFreedom; // degrees of freedom of the maps. They are shared with the client: see utils.js
-
-    // FUNCTIONS //
-    static mathMod( x, y, z ) { // Calculates "result = x mod(y) + z" where z <= result < z+y //
-        return mathMod( x, y, z );
-    }
-    static isHole( x, y, degreesOfFreedom ) { // Returns true if (and only if) the absolute coordinates lie on a hole //
-        return isHole( x, y, degreesOfFreedom );
-    }
 
     // CONSTRUCTOR //
     constructor( length = 9, shape = Map.Shape.Hexagon, degreesOfFreedom = Map.DegreesOfFreedom.Six ) {
@@ -336,10 +328,10 @@ class Map { // A map is composed by cells in a tabular grid, forming rows and co
     }
 }
 
-class Unit { // Represents a unit in the map. Units belong to players and can move around in the map
+class Unit { // Represents a unit in the map. Units belong to players and can move around in the map //
     /* REMARK: a unit does not remember its past. What happened during the last round is in Game.lastRound */
 
-    // INSTANCE VARIABLES //
+    // INSTANCE PROPERTIES //
     id; // ID of this unit: it is an emoticon, also used as its label. Automatically assigned
     parentGame; // reference to the parent game
     currentPlayer; // the player that is currently owning this unit
@@ -438,237 +430,11 @@ class Round { // Represents one unit of time, during which all the units act at 
     }
 
     // METHODS //
-    denyCircularIntents() { // Finds all the intents forming a loop, and then it denies them //
-        // Create some maps from unit ID to intent, from unit ID to its chased/escorted unit ID, and from unit ID to the array of all the following unit IDs //
-        let unitIdToIntent = {};
-        let unitIdToNextUnitId = {};
-
-        // Loop over each intent to populate the maps unitIdToIntent and unitIdToNextUnitId //
-        for ( let intentId in this.intents ) {
-            let intent = this.intents[ intentId ];
-            if ( intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) {
-                unitIdToIntent[ intent.unit.id ] = intent;
-                unitIdToNextUnitId[ intent.unit.id ] = intent.step.nextCell.currentUnit.id;
-            }
+    completeRound( rules ) { // Completes this round by handling all the intents within, according to some rules //
+        console.assert( rules && rules.length > 0, "Null argument found on method", this, rules );
+        for ( let rule of rules ) {
+            rule.resolve( this );
         }
-
-        // Follow the chain of the next units, starting from each unit //
-        for ( let unitId in unitIdToNextUnitId ) {
-            let allNextUnitIds = [];
-            let allNextIntents = [];
-            let nextUnitId = unitId;
-            let nextIntent = unitIdToIntent[ nextUnitId ];
-            let isLoop = false;
-            while ( true ) {
-                if ( allNextUnitIds.indexOf(nextUnitId) === -1 ) {
-                    allNextUnitIds.push( nextUnitId );
-                    allNextIntents.push( nextIntent );
-                    nextUnitId = unitIdToNextUnitId[ nextUnitId ];
-                    nextIntent = unitIdToIntent[ nextUnitId ];
-                } else {
-                    isLoop = ( nextUnitId === allNextUnitIds[0] );
-                    break;
-                }
-            }
-
-            // In case of a loop, deny the array of intents //
-            if ( isLoop ) {
-                allNextIntents.forEach( function(intent) {
-                    intent.deniedBy( Intent.DenyReason.CircularLoop );
-                } );
-            }
-        }
-    }
-    satisfyMoveIntents() { // Finds all the valid intents about moving to an empty cell, and then it satisfies them //
-        // Set a flag that is used in a while loop to decide if more unit movements are needed //
-        let thereAreStillUnitsWithPendingIntent = true;
-        while ( thereAreStillUnitsWithPendingIntent ) {
-            // Create a map of all the contested cells and aggregate by their intents //
-            let contestedCellIdToContestors = {};
-            for ( let intentId in this.intents ) {
-                let intent = this.intents[ intentId ];
-                if ( intent.outcome === Intent.Outcome.Pending ) {
-                    let contestedCell = intent.step.nextCell;
-                    let contestors = contestedCellIdToContestors[ contestedCell.id ];
-                    if ( contestors ) {
-                        contestors.push( intent );
-                    } else {
-                        contestedCellIdToContestors[ contestedCell.id ] = [ intent ];
-                    }
-                }
-            }
-
-            // Temptatively set the flag to false //
-            thereAreStillUnitsWithPendingIntent = false;
-
-            // Loop over the contested cells //
-            for ( let contestedCellId in contestedCellIdToContestors ) {
-                let contestors = contestedCellIdToContestors[ contestedCellId ];
-                let contestedCell = contestors[ 0 ].step.nextCell;
-
-                // Check if the contested cell is empty //
-                if ( !contestedCell.currentUnit ) {
-                    // Check if there is only one contestor per cell or not //
-                    if ( contestors.length === 1 ) {
-                        // Check if the next cell is a hole or not //
-                        if ( contestedCell.isHole ) {
-                            // In such a case, deny the intent //
-                            contestors[ 0 ].deniedBy( Intent.DenyReason.MovementHole );
-                        } else {
-                            // In such a case, satisfy the intent //
-                            contestors[ 0 ].granted();
-                        }
-
-                        // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
-                        thereAreStillUnitsWithPendingIntent = true;
-                    } else {
-                        // In such a case, deny the intents //
-                        for ( let contestorIndex in contestors ) {
-                            let contestor = contestors[ contestorIndex ];
-                            contestor.deniedBy( Intent.DenyReason.MovementBlock );
-                        }
-                    }
-                }
-            }
-        }
-    }
-    satisfyAttackIntents() { // Finds all the valid intents about capturing an enemy unit, and then it satisfies them //
-        // Set a flag that is used in a while loop to decide if more unit conversions are needed //
-        let thereAreStillUnitsWithPendingIntent = true;
-        while ( thereAreStillUnitsWithPendingIntent ) {
-            // Create a map of all the contested units and aggregate by their players and by their intents //
-            let contestedUnitIdToContestingPlayers = {};
-            for ( let intentId in this.intents ) {
-                let intent = this.intents[ intentId ];
-                let contestedUnit = intent.step.nextCell.currentUnit;
-                if ( intent.outcome === Intent.Outcome.Pending && intent.step.nextCell.id !== intent.unit.currentCell.id && contestedUnit ) {
-                    let contestingPlayers = contestedUnitIdToContestingPlayers[ contestedUnit.id ];
-                    if ( contestingPlayers && contestingPlayers[intent.unit.currentPlayer.id] ) {
-                        contestingPlayers[ intent.unit.currentPlayer.id ].push( intent );
-                    } else if ( contestingPlayers ) {
-                        contestingPlayers[ intent.unit.currentPlayer.id ] = [ intent ];
-                    } else {
-                        let contestingPlayers = {};
-                        contestingPlayers[ intent.unit.currentPlayer.id ] = [ intent ];
-                        contestedUnitIdToContestingPlayers[ contestedUnit.id ] = contestingPlayers;
-                    }
-                }
-            }
-
-            // Temptatively set the flag to false //
-            thereAreStillUnitsWithPendingIntent = false;
-
-            // Loop over the contested units //
-            for ( let contestedUnitId in contestedUnitIdToContestingPlayers ) {
-                let contestingPlayers = contestedUnitIdToContestingPlayers[ contestedUnitId ];
-                let contestedUnit;
-                for ( let contestingPlayerId in contestingPlayers ) {
-                    let intentsOfContestingPlayer = contestingPlayers[ contestingPlayerId ];
-                    contestedUnit = intentsOfContestingPlayer[ 0 ].step.nextCell.currentUnit;
-                    break;
-                }
-
-                // Check if the contested unit is contested by only one player or more //
-                let contestingPlayerIdsArray = Object.keys( contestingPlayers );
-                if ( contestingPlayerIdsArray.length === 1 ) {
-                    // Retrieve the ID of the contesting player and its list of intents //
-                    let contestingPlayerId = contestingPlayerIdsArray[ 0 ];
-                    let intents = contestingPlayers[ contestingPlayerId ];
-                    // Check if there is at least one contesting unit that is not contested itself //
-                    for ( let intentIndex in intents ) {
-                        let intent = intents[ intentIndex ];
-                        let contestingUnit = intent.unit;
-                        if ( !contestedUnitIdToContestingPlayers[contestingUnit.id] ) {
-                            // Check if the contesting player is friendly or enemy //
-                            if ( contestingPlayerId !== contestedUnit.currentPlayer.id ) {
-                                // In such a case, the attack was succeesful so satisfy the intent of the contestors but deny the intent of the contested unit //
-                                intent.granted();
-                            } else {
-                                // In such a case, the defense was useless and the friendly units blocked themselves so deny the intent //
-                                intent.deniedBy( Intent.DenyReason.MovementBlock );
-                            }
-
-                            // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
-                            thereAreStillUnitsWithPendingIntent = true;
-                        }
-                    }
-                } else {
-                    // Loop over the players and check if there are at least two different players with unconfliced contestors //
-                    // In order to do so, build a mapping from player ID to uncontested intents //
-                    let playerIdToUncontestedIntents = {};
-                    for ( let contestingPlayerId in contestingPlayers ) {
-                        let intents = contestingPlayers[ contestingPlayerId ];
-                        let unconflictedIntents = [];
-                        for ( let intentIndex in intents ) {
-                            let intent = intents[ intentIndex ];
-                            let contestingUnit = intent.unit;
-                            if ( !contestedUnitIdToContestingPlayers[contestingUnit.id] ) {
-                                unconflictedIntents.push( intent );
-                            }
-                        }
-
-                        // Include the array, but only if it has some elements //
-                        if ( unconflictedIntents.length > 0 ) {
-                            playerIdToUncontestedIntents[ contestingPlayerId ] = unconflictedIntents;
-                        }
-                    }
-
-                    // Check if the mapping has at least two players //
-                    let remainingPlayerIdsArray = Object.keys( playerIdToUncontestedIntents );
-                    if ( remainingPlayerIdsArray.length > 1 ) {
-                        // In such a case, the uncontested intents are not satisfiable since it is not clear to which player we can convert the contested unit to //
-                        for ( let remainingPlayerId in playerIdToUncontestedIntents ) {
-                            let uncontestedIntents = playerIdToUncontestedIntents[ remainingPlayerId ];
-                            // Check if the contesting player is friendly or enemy //
-                            if ( remainingPlayerId !== contestedUnit.currentPlayer.id ) {
-                                // In such a case, the attack was unsuccessful so deny the intents //
-                                for ( let intentIndex in uncontestedIntents ) {
-                                    let intent = uncontestedIntents[ intentIndex ];
-                                    intent.deniedBy( Intent.DenyReason.ConversionBlock );
-                                }
-                            } else {
-                                // In such a case, the defense was successful so grant the intents //
-                                for ( let intentIndex in uncontestedIntents ) {
-                                    let intent = uncontestedIntents[ intentIndex ];
-                                    intent.granted();
-                                }
-                            }
-                        }
-
-                        // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
-                        thereAreStillUnitsWithPendingIntent = true;
-                    }
-                }
-            }
-        }
-    }
-    satisfyHoldIntents() { // Finds all the valid intents about holding its current cell, and then it satisfies them //
-        // Loop over the remaining intents //
-        for ( let intentId in this.intents ) {
-            let intent = this.intents[ intentId ];
-            // Check if the intent is still pending and it is about holding a position //
-            if ( intent.outcome === Intent.Outcome.Pending && intent.step.nextCell.id === intent.unit.currentCell.id ) {
-                // In such a case, satisfy the intent since this unit was not converted to any other player //
-                intent.granted();
-            }
-        }
-    }
-    completeRound() { // Completes this round by handling all the intents within //
-        /* REMARK: an intent is satisfied only when its outcome is deterministically non-ambiguous and non-conflicting with any other intent.
-        In practice, that means that an intent is satisfied if (and only if) it will be granted in all the permutations of the order of execution of the intents.
-        The algorithm repeats itself in loop until no intent can be satisfied anymore. The rest of the intents is denied */
-
-        // Do not satisfy any circular loop of intents //
-        this.denyCircularIntents();
-
-        // Satisfy the intents of moving //
-        this.satisfyMoveIntents();
-
-        // Satisfy the intents of attacking or defending //
-        this.satisfyAttackIntents();
-
-        // Satisfy the intents of holding //
-        this.satisfyHoldIntents();
 
         // Check that nothing was left behind //
         for ( let intentId in this.intents ) {
@@ -681,62 +447,56 @@ class Round { // Represents one unit of time, during which all the units act at 
     }
 }
 
-class Rule { // A rule represents one criteria and one action on a given intent. If the criteria is met, its action is executed. If an action is executed, the state of the game is changed //
-    /* REMARK: this class is not used yet, because the rules are still part of Round.completeRound(). It is meant for experimenting with different sets of rules.
-    Each round must evaluate all the rules on all its intents, based on a strategy called "of minimal conflict" */
+class Rule { // A rule decides the outcome of some of the intents of a round. The rules of the game are in rules.js //
+    // INSTANCE PROPERTIES //
+    name;    // name of this rule
+    resolve; // function that receives a Round, and either grants or denies some of its pending intents
 
-    // STATIC PROPERTIES //
-    static Evaluation = Object.freeze({
-        "StepOnHole":  Rule.evaluateStepOnHole,  /* A unit is stepping into a hole */
-        "StepOnEmpty": Rule.evaluateStepOnEmpty, /* A unit is stepping into an empty cell */
-        "StepOnUnit":  Rule.evaluateStepOnUnit   /* A unit is stepping into another unit */
-    });
-    /* REMARK: the following order is so that: (1) units cannot move to holes; (2) units will be able to move around and flee from attacks; (3) units can attack other units */
-    static EvaluationOrder = [
-        Rule.Evaluation.StepOnHole,
-        Rule.Evaluation.StepOnEmpty,
-        Rule.Evaluation.StepOnUnit
-    ];
+    // CONSTRUCTOR //
+    constructor( name, resolve ) {
+        console.assert( name && typeof resolve === "function", "Invalid argument found on constructor", name, resolve );
+        this.name = name;
+        this.resolve = resolve;
+    }
 
     // FUNCTIONS //
-    static evaluateStepOnHole( intent ) { // The unit does not move, if its next cell is a hole //
-        console.assert( intent, "Null argument found on function", intent );
-        // CRITERIA //
-        if ( intent.step.nextCell.isHole ) {
-            // ACTION //
-            // DO NOTHING //
-            return true;
-        } else {
-            return false;
+    static read( text ) { // Gets the rules written in a file such as rules.js. If they are not valid, it throws an error //
+        console.assert( typeof text === "string", "Invalid argument found on function", text );
+        let rules = new Function( "Rule", "Intent", text + "\nreturn gameRules;" )( Rule, Intent );
+        if ( !Array.isArray( rules ) || rules.length === 0 || !rules.every( function( rule ) { return rule instanceof Rule; } ) ) throw new Error( "gameRules must be a list of Rule" );
+        Rule.check( rules );
+        return rules;
+    }
+    static check( rules ) { // Plays a few small games with random orders. If the rules leave something undecided, it throws an error //
+        console.assert( rules, "Null argument found on function", rules );
+        for ( let seed = 1; seed <= 5; ++seed ) {
+            let gamers = [ new Gamer( "P1", Gamer.Type.Passive ), new Gamer( "P2", Gamer.Type.Passive ), new Gamer( "P3", Gamer.Type.Passive ) ];
+            let game = new Game( gamers, new Map( 4 ), Game.Pattern.Uniform, seed, rules );
+            game.playNextRound();
+            for ( let i = 0; i < 40; ++i ) {
+                for ( let unitId in game.units ) {
+                    let cells = [ game.units[ unitId ].currentCell, ...game.units[ unitId ].getSelectableCells() ];
+                    game.units[ unitId ].setTargetIntent( cells[ Math.floor( game.rng.next()*cells.length ) ] );
+                }
+                game.playNextRound();
+                for ( let unitId in game.lastRound.intents ) {
+                    if ( game.lastRound.intents[ unitId ].denyReason === Intent.DenyReason.UnforeseenConsequences ) throw new Error( "The rules leave some intents undecided" );
+                }
+            }
         }
     }
-    static evaluateStepOnEmpty( intent ) { // The unit moves, if its next cell is empty //
-        console.assert( intent, "Null argument found on function", intent );
-        // CRITERIA //
-        if ( !intent.step.nextCell.currentUnit ) {
-            // ACTION //
-            // MOVE //
-            intent.unit.move( intent.step.nextCell );
-            return true;
-        } else {
-            return false;
+    static getFingerprint( rules ) { // Gets a short text that identifies some rules: if their code is different, then the text is different too //
+        console.assert( rules, "Null argument found on function", rules );
+        /* This is the algorithm FNV-1a, with 32 bits */
+        let hash = 0x811C9DC5;
+        for ( let character of rules.map( function( rule ) { return rule.name + rule.resolve; } ).join( "\n" ) ) {
+            hash = Math.imul( hash ^ character.codePointAt( 0 ), 0x01000193 );
         }
-    }
-    static evaluateStepOnUnit( intent ) { // The unit converts another one, if its next cell is occupied //
-        console.assert( intent, "Null argument found on function", intent );
-        // CRITERIA //
-        if ( intent.step.nextCell.currentUnit ) {
-            // ACTION //
-            // CONVERT //
-            intent.step.nextCell.currentUnit.convertTo( intent.unit.currentPlayer, intent );
-            return true;
-        } else {
-            return false;
-        }
+        return ( hash >>> 0 ).toString( 16 ).padStart( 8, "0" );
     }
 }
 
-class Step { // A step represents a type of command that allows units to move around their current position
+class Step { // A step represents a type of command that allows units to move around their current position //
     // INSTANCE PROPERTIES //
     nextCell; // the cell this unit will attempt to step into at the next round
     direction; // direction this step is pointing to
@@ -770,7 +530,7 @@ class Step { // A step represents a type of command that allows units to move ar
     }
 }
 
-class Intent { // An intent represents an objective that the player assigned to some unit
+class Intent { // An intent represents an objective that the player assigned to some unit //
     // INSTANCE PROPERTIES //
     id; // ID of the unit. Generated automatically when this intent is included in some round
     parentRound; // reference to the parent round of this intent
@@ -856,7 +616,7 @@ class Intent { // An intent represents an objective that the player assigned to 
     }
 }
 
-class Gamer { // A gamer represents one participant of the game. Different gamers may behave differently or have different roles in respect to the game
+class Gamer { // A gamer represents one participant of the game. Different gamers may behave differently or have different roles in respect to the game //
     // INSTANCE PROPERTIES //
     id;   // ID of this gamer. Automatically assigned
     name; // name chosen by this gamer
@@ -945,9 +705,10 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
         } );
     }
     explore() { // Marks all the cells and all the holes that are currently visible by this gamer //
-        let exploredCells = { ...this.getVisibleCellsMap(), ...this.getVisibleHolesMap() };
-        for ( let cellId in exploredCells ) {
-            exploredCells[ cellId ].visitingPlayers[ this.id ] = true;
+        for ( let unitId in this.units ) {
+            let cell = this.units[ unitId ].currentCell;
+            for ( let visibleCell of cell.getVisibleCells() ) visibleCell.visitingPlayers[ this.id ] = true;
+            for ( let visibleHole of cell.getVisibleHoles() ) visibleHole.visitingPlayers[ this.id ] = true;
         }
     }
     setHoldIntents() { // Puts all the units of this gamer on hold //
@@ -959,10 +720,10 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
 
 class Game { // Represents one game: its map, its players, and all the units //
     // INSTANCE PROPERTIES //
-    id; // ID of this game. Automatically assigned
     players = {}; // map from player ID to player
     map; // the playable map of this game
     resourcePattern; // the pattern used to fill the main passive player - aka, the resource - on the map
+    rules; // list of Rule that resolve each round. It can be replaced between two rounds
     #currentRound; // current round of this game. Rounds are used as the unit of measure of time
     lastRound; // the last round that was completed, together with all its intents
     status = Game.Status.Active; // status of this game
@@ -973,7 +734,6 @@ class Game { // Represents one game: its map, its players, and all the units //
     emojiUsageNumber = 1; // number of times the same emoticon can be used in this game
 
     // STATIC PROPERTIES //
-    static #counter = 0; // simple counter
     static DEBUG = false; // set to true to enable assertAllData() checks
     static KALEIDO_MAX_ATTEMPTS = 30; // number of times to try placing a Kaleido hole orbit before giving up (falls back to plain Snowflake)
     static Status = Object.freeze({
@@ -994,10 +754,10 @@ class Game { // Represents one game: its map, its players, and all the units //
     });
 
     // CONSTRUCTOR //
-    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined ) {
-        this.id = "g" + (++Game.#counter);
+    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined, rules = gameRules /* see rules.js */ ) {
         this.map = map;
         this.resourcePattern = resourcePattern;
+        this.rules = rules;
         this.rng = new SeededRandom( seed !== undefined ? seed : Date.now() );
         this.#currentRound = new Round( this.roundCounter );
 
@@ -1032,7 +792,7 @@ class Game { // Represents one game: its map, its players, and all the units //
                 // Resources equidistributed evenly //
                 for ( let cellId in this.map.cells ) {
                     cell = this.map.cells[ cellId ];
-                    if ( !cell.currentUnit && !cell.isHole && Map.isHole(cell.x, cell.y, Map.DegreesOfFreedom.Five) ) {
+                    if ( !cell.currentUnit && !cell.isHole && isHole(cell.x, cell.y, Map.DegreesOfFreedom.Five) ) {
                         unit = new Unit( this, resource, cell );
                         resource.addUnit( unit );
                         this.units[ unit.id ] = unit;
@@ -1194,7 +954,7 @@ class Game { // Represents one game: its map, its players, and all the units //
         }
 
         // Complete the current round //
-        this.#currentRound.completeRound();
+        this.#currentRound.completeRound( this.rules );
 
         // Calculate the status of each player //
         for ( let playerId in this.players ) {

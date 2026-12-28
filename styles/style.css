@@ -27,7 +27,6 @@
     --skyBlue-rgb:        86, 180, 233;
     --bluishGreen-rgb:     0, 158, 115;
     --yellow-rgb:        240, 228,  66;
-    --blue-rgb:            0, 114, 178;   /* not used yet */
     --vermillion-rgb:    213,  94,   0;
     --reddishPurple-rgb: 204, 121, 167;
     --silver-rgb:        192, 192, 192;
@@ -436,8 +435,8 @@
 .is-server td > input[type="button"] {
     margin: 0 6px 6px 0;
 }
-#prepareButtonElement {
-    margin: 12px 0 28px;
+:is( #prepareButtonElement, #rulesButtonElement ) {
+    margin: 12px 6px 28px 0;
 }
 #terminalElement {
     height: 40vh;

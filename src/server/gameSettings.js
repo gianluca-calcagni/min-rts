@@ -38,7 +38,7 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         "cheats":        { kind: "Choices", defaultText: "",        choices: Object.keys( Game.Cheat ), help: "Cheats for all the players that connect to the server. They can also be changed during a game" },
         "record":        { kind: "Toggle",  defaultText: "false",   help: "The server records the whole game into a file, so that it can be watched again" },
         /* How the server works */
-        "customGames":   { kind: "Toggle",  defaultText: "false",   isForServer: true, help: "Whoever connects can start games with its own options, as the training of the AI does" },
+        "customGames":   { kind: "Toggle",  defaultText: "false",   isForServer: true, help: "Whoever connects can start games with its own options" },
         "maxWait":       { kind: "Number",  defaultText: "",        isForServer: true, min: 1, max: 1440, help: "Minutes that a player can keep the others waiting, before a computer player takes its place. Empty means forever" },
         "substitute":    { kind: "Choice",  defaultText: "Aggressive", isForServer: true, choices: Object.keys( Bot.Type ), help: "Computer player that takes the place of whoever resigns, or keeps the others waiting for too long" },
         "keepHours":     { kind: "Number",  defaultText: "24",      isForServer: true, min: 1, max: 8760, help: "Hours before erasing a game that nobody is playing" }

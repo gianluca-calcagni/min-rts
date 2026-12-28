@@ -254,6 +254,8 @@ window.onload = function() {
     const commandFormElement   = document.getElementById( "commandFormElement" );
     const commandElement       = document.getElementById( "commandElement" );
     const prepareButtonElement = document.getElementById( "prepareButtonElement" );
+    const rulesButtonElement   = document.getElementById( "rulesButtonElement" );
+    const rulesFileElement     = document.getElementById( "rulesFileElement" );
     const noGamesElement       = document.getElementById( "noGamesElement" );
     const recordingsElement    = document.getElementById( "recordingsElement" );
 
@@ -337,6 +339,18 @@ window.onload = function() {
         prepareButtonElement.addEventListener( "click", function() {
             execute( ServerTerminal.Command.New );
         } );
+        rulesButtonElement.addEventListener( "click", function() {
+            /* A page can neither open a file by its name nor see when it changes, so there is no command for this */
+            rulesFileElement.value = ""; // the same file can be chosen again
+            rulesFileElement.click();
+        } );
+        rulesFileElement.addEventListener( "change", function() {
+            let file = rulesFileElement.files[ 0 ];
+            if ( !file ) return;
+            file.text().then( function( text ) { server.changeRules( text ); } ).catch( function( e ) {
+                print( "The rules in " + file.name + " are not valid, so nothing has changed. " + e.message );
+            } );
+        } );
         document.getElementById( "settingsElement" ).addEventListener( "submit", function( event ) {
             event.preventDefault();
         } );
@@ -366,6 +380,7 @@ window.onload = function() {
         }
         commandElement.disabled = true;
         prepareButtonElement.disabled = true;
+        rulesButtonElement.disabled = true;
         print( "The server is already running in another tab. You can close this one." );
     } );
 }

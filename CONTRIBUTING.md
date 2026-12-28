@@ -6,9 +6,9 @@
 
 Code is written for humans first. It must be self-documenting with intention-revealing names.
 
-- **Naming**: class names, method names, variable names, and enum values should explain *what they represent*, not how they're implemented. See the existing codebase for reference: `getClosestSelectableCell()`, `denyCircularIntents()`, `Intent.Outcome.Granted` — these are good names.
+- **Naming**: class names, method names, variable names, and enum values should explain *what they represent*, not how they're implemented. See the existing codebase for reference: `getClosestSelectableCell()`, `areNonHoleCellsConnected()`, `Intent.Outcome.Granted` — these are good names.
 - **Comments**: each class, method and property says what it is for. Inside the code, use comments to explain *why*, not *what*: document the reasoning behind non-obvious decisions. Use section headers (`// METHODS //`, `// CONSTRUCTOR //`) to organize long classes. See the existing `domain.js` for the target style and density.
-- **Structure**: each class has a clear section order: instance properties, static properties, constructor, static functions, instance methods. Keep this consistent.
+- **Structure**: each class has a clear section order: instance properties, static properties, constructor, static functions, instance methods. A long class can split its methods into more sections.
 - **No cleverness**: prefer explicit logic over compact tricks. A readable `if/else` chain is better than a ternary chain that saves lines but costs comprehension.
 
 ### 2. Maintenance and simplicity
@@ -17,13 +17,14 @@ Less is more. Every line of code is a liability.
 
 - **Minimal surface area**: do not add classes, methods, or parameters "in case they're needed later." Add them when they're needed.
 - **Traceability**: when fixing a bug or making a significant change, include a comment with a date and brief explanation if the change is non-obvious. Example: `/* 2025-06-15: fixed off-by-one in toroidal wrapping for rhombus shape */`
-- **No dead code**: do not leave commented-out code, unused functions, or empty placeholder classes. If something is planned but not implemented, document it in docs/ROADMAP.md and keep it out of the source. The only exception is the class `Rule`, see "Open Questions" in docs/ARCHITECTURE.md.
+- **No dead code**: do not leave commented-out code, unused functions, or empty placeholder classes. If something is planned but not implemented, document it in docs/ROADMAP.md and keep it out of the source.
 - **Single responsibility**: each file, class, and method does one thing. If a method needs a comment like "first we do X, then we do Y, then we do Z" — it's three methods.
 
 ### 3. Security and isolation
 
 Correctness through architecture, not through optimization.
 
+- **One place for the rules**: the rules of the game are in `src/server/rules.js` only. No other file, in any language, can decide the outcome of an order.
 - **Client/server boundary**: the client and the server are separate programs, and only messages travel between them. The server must never trust what a client sends. No client code should ever load or reference server-side classes: a page of the player loads scripts from `src/shared/` and `src/client/` only. The same applies to the bots, although they run next to the server.
 - **No optimization tricks**: performance comes from good data structures and algorithms, not from micro-optimizations. If something is slow, fix the architecture.
 - **Chrome-only is acceptable**: we target Chrome. We do not use Chromium-only or WebKit-only APIs, but we also do not add polyfills or workarounds for other browsers.
@@ -49,19 +50,23 @@ Follow the existing codebase conventions:
 - CSS variables in `:root` for all colors and dimensions
 - No external dependencies (no npm, no build step, no framework)
 
+The Python files follow PEP 8, with a docstring for each module, class and public function. Only the training needs external packages.
+
 ---
 
 ## Testing
 
 ### Approach
 
-Automated tests cover the domain model, the server, the bots, and the parts of the client that do not need a mouse. The domain model (pure game logic) is the most critical and most testable part of the codebase: conflict resolution, coordinate math, toroidal wrapping, movement, conversion, fog of war.
+Automated tests cover the domain model, the rules, the server, the bots, and the parts of the client that do not need a mouse. The domain model (pure game logic) is the most critical and most testable part of the codebase: conflict resolution, coordinate math, toroidal wrapping, movement, conversion, fog of war.
 
 Tests run as a standalone HTML file (`tests/tests.html`) that loads all the scripts of `src/` except `serverPage.js` and `webSocketServer.js`, executes assertions, and reports results in the browser. No test framework — just a minimal harness.
 
+The Python tests (`python/tests/`, for pytest) cover the training and the programs that connect to a server. They start `server_cli.js`, so they also check the server in Node.js and its WebSockets. See "Running tests" in README.md.
+
 ### Test harness
 
-A single `tests/tests.js` file containing:
+For JavaScript, a single `tests/tests.js` file containing:
 - A few simple functions, such as `assert( condition, message )`, that count passes and failures
 - Test functions grouped by class/concern
 - A final report with all the failures
@@ -90,6 +95,11 @@ A single `tests/tests.js` file containing:
 - Translation + rotation + mirror compose correctly, across the edges of the map too
 - Toroidal wrapping under coordinate transform
 
+**High priority** (what a trained player knows):
+- The observations are the same in the training (`gameBatch.js`), in the bots (`bots.js`), and in the connected programs (`observation.py`)
+- Each action moves a unit in the same direction for all of them
+- Each reward belongs to the units that have earned it
+
 **Medium priority** (game mechanics):
 - Unit visibility: `getVisibleCellsMap()` returns correct cells, respects holes
 - AI player types: each type produces expected behavior in simple scenarios
@@ -102,13 +112,14 @@ A single `tests/tests.js` file containing:
 ### When to run tests
 
 - Before any push
-- After any change to the JavaScript files, except those that need a page or a network and have no tests: `serverPage.js`, `server_cli.js` and `webSocketServer.js`. Check them by playing
+- After any change to the JavaScript files: `tests/tests.html`. The file `serverPage.js` has no tests, so check it by using the page of the server
+- After any change to the Python files, to `gameBatch.js`, to the messages, or to the servers in Node.js (`server_cli.js`, `webSocketServer.js`): the Python tests too
 
 ---
 
 ## Workflow
 
-Gianluca is the product owner: scope, priorities, and rules of the game are his decisions. Claude works directly in the folder of the project.
+Gianluca is the product owner: scope, priorities, and rules of the game are his decisions. The AI assistant works directly in the folder of the project.
 
 ### Git
 
@@ -118,9 +129,9 @@ Gianluca is the product owner: scope, priorities, and rules of the game are his 
 
 ### Change process
 
-1. **Agree**: choose an item of docs/ROADMAP.md. Claude proposes the scope and the approach, and asks only what needs a decision of the product owner.
+1. **Agree**: choose an item of docs/ROADMAP.md. The assistant proposes the scope and the approach, and asks only what needs a decision of the product owner.
 2. **Implement**: change the code, together with its tests, its comments, and the documents that describe it.
-3. **Check**: Claude runs the tests related to the change, and plays the game in the browser. If something was not checked, Claude says it.
+3. **Check**: the assistant runs the tests related to the change, and plays the game in the browser. If something was not checked, the assistant says it.
 4. **Commit**: remove the item from docs/ROADMAP.md, and add the reason of any significant choice to "Decisions log" in docs/ARCHITECTURE.md.
 5. **Accept**: Gianluca opens `tests/tests.html` to run all the tests, plays, and decides whether to push.
 
@@ -128,7 +139,7 @@ Gianluca is the product owner: scope, priorities, and rules of the game are his 
 
 - `src/server/trainedModel.js` is generated by `export_model.py`: never edit it by hand
 - `LICENSE` and `assets/fonts/OFL.txt` are legal texts: never edit them
-- `python/ppo_model.pt` is the result of the training: only a new training replaces it
-- `unpublished/` and the recorded games are ignored by git. Whatever is there exists on one computer only
+- `python/ppo_model.pt` is the model of the players of type `Trained`: replace it only with a better one, together with `trainedModel.js`
+- `unpublished/` and the recorded games are ignored by git, except for those in `assets/replays/`. Whatever is there exists on one computer only
 - The pictures in `assets/` must not contain the emoticons of Apple or Microsoft, which are protected by copyright. Use an open font, such as Noto Color Emoji
 - Each fact has one place: the options and the list of the files are in README.md, the messages and the decisions in docs/ARCHITECTURE.md, the look in docs/DESIGN.md, the events in `events.html`, what is still to do in docs/ROADMAP.md

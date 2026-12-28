@@ -8,6 +8,7 @@
         <script type="text/javascript" src="src/shared/utils.js"></script>
         <script type="text/javascript" src="src/shared/connection.js"></script>
         <script type="text/javascript" src="src/server/domain.js"></script>
+        <script type="text/javascript" src="src/server/rules.js"></script>
         <script type="text/javascript" src="src/server/neuralNetwork.js"></script>
         <script type="text/javascript" src="src/server/trainedModel.js"></script>
         <script type="text/javascript" src="src/server/bots.js"></script>
@@ -31,6 +32,8 @@
             </table>
             <p id="noGamesElement">There are no games. They start when somebody connects, or when you prepare one.</p>
             <input id="prepareButtonElement" type="button" value="Prepare a game" title="Start a game with the options of this page. The next player will join it" />
+            <input id="rulesButtonElement" type="button" value="Change the rules" title="Choose a file with the rules, such as src/server/rules.js after editing it. All the games follow them from their next round on" />
+            <input id="rulesFileElement" type="file" accept=".js" hidden />
 
             <!-- Shown as soon as there is something to watch -->
             <section id="recordingsElement" hidden></section>

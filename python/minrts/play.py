@@ -13,51 +13,27 @@ import argparse
 import random
 
 from .connection import ConnectionLost, Seat
-
-# Steps towards the adjacent cells, clockwise from North, in local coordinates
-_STEPS = [(0, 1), (1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1)]
+from .observation import Observer
 
 
 class RandomPolicy:
     """Each unit either holds or goes to a random adjacent cell."""
 
-    def get_commands(self, state: dict, previous_state: dict, holes: set) -> list:
-        commands = []
-        for unit in state["visibleUnits"]:
-            step = random.choice([None] + _STEPS)
-            if unit["isFriendly"] and step:
-                commands.append({"unitId": unit["unitId"], "commandType": "Move",
-                                 "targetX": unit["x"] + step[0], "targetY": unit["y"] + step[1]})
-        return commands
+    def choose(self, observations: list) -> list:
+        return [random.randrange(7) for _ in observations]
 
 
 class ModelPolicy:
-    """Each unit follows a model trained by train_ppo.py or train_ppo_js.py."""
+    """Each unit follows a model trained by train_ppo.py."""
 
     def __init__(self, model_file: str, is_deterministic: bool):
         # PyTorch is needed by the trained models only
-        import torch
-        from . import train_ppo_js
-        self._torch = torch
-        self._encoder = train_ppo_js
+        from .policy import ActorCritic
         self._is_deterministic = is_deterministic
-        self._model = train_ppo_js.ActorCritic()
-        self._model.load_state_dict(torch.load(model_file, map_location="cpu"))
-        self._model.eval()
+        self._model = ActorCritic.load(model_file)
 
-    def get_commands(self, state: dict, previous_state: dict, holes: set) -> list:
-        commands = []
-        with self._torch.no_grad():
-            for unit in state["visibleUnits"]:
-                if not unit["isFriendly"]:
-                    continue
-                observation = self._encoder.build_observation_from_round_result(
-                    unit, state, holes, previous_state)
-                action, _, _ = self._model.get_action_and_value(
-                    self._torch.tensor(observation, dtype=self._torch.float32),
-                    deterministic=self._is_deterministic)
-                commands.append(self._encoder.action_to_command(unit, action))
-        return commands
+    def choose(self, observations: list) -> list:
+        return self._model.act(observations, self._is_deterministic)[0].tolist()
 
 
 def play_game(address: str, game_id: str, name: str, policy) -> dict:
@@ -65,14 +41,12 @@ def play_game(address: str, game_id: str, name: str, policy) -> dict:
     seat = Seat(address, game_id=game_id, name=name)
     print(f"Playing the game {seat.game_id} as {seat.player_id}", flush=True)
     try:
-        # The holes may be unknown until some unit sees them
-        holes = set(seat.game_init["holeCells"])
-        previous_state = None
+        observer = Observer(seat.game_init)
         while seat.game_over is None:
-            state = seat.state
-            seat.submit(policy.get_commands(state, previous_state, holes))
-            holes.update(seat.wait_round()["visibleHoles"])
-            previous_state = state
+            units = [unit for unit in seat.state["visibleUnits"] if unit["isFriendly"]]
+            actions = policy.choose([observer.observe(unit) for unit in units])
+            seat.submit([observer.get_command(unit, action) for unit, action in zip(units, actions)])
+            observer.update(seat.wait_round())
         return seat.game_over
     finally:
         seat.close()

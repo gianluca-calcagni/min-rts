@@ -1,6 +1,6 @@
 """
-Policy network for MIN-RTS RL agent.
-Shared per-unit policy: 140 input features → 7 action probabilities.
+The neural network of the players: what a unit knows → what it does.
+All the units share the same network, whoever their owner is.
 """
 
 import torch
@@ -8,53 +8,39 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-class PolicyNetwork(nn.Module):
-    """Simple MLP policy: Input(140) → 64 → 64 → 7 (action probs)."""
+class ActorCritic(nn.Module):
+    """Input(140) → 128 → 128 → [policy(7), value(1)]. The value is useful during the training only."""
 
-    def __init__(self, input_size=140, hidden_size=64, num_actions=7):
+    def __init__(self, input_size: int = 140, hidden_size: int = 128, num_actions: int = 7):
         super().__init__()
         self.fc1 = nn.Linear(input_size, hidden_size)
         self.fc2 = nn.Linear(hidden_size, hidden_size)
-        self.fc3 = nn.Linear(hidden_size, num_actions)
+        self.policy_head = nn.Linear(hidden_size, num_actions)
+        self.value_head = nn.Linear(hidden_size, 1)
 
-    def forward(self, x):
-        """Returns action log-probabilities."""
-        x = F.relu(self.fc1(x))
+    @classmethod
+    def load(cls, model_file: str) -> "ActorCritic":
+        """Read a model from a file .pt, whatever the size of its hidden layers is."""
+        tensors = torch.load(model_file, map_location="cpu", weights_only=True)
+        hidden_size, input_size = tensors["fc1.weight"].shape
+        model = cls(input_size, hidden_size)
+        model.load_state_dict(tensors)
+        return model
+
+    def forward(self, observations: torch.Tensor):
+        """Many observations at once. Returns the logarithms of the probabilities, and the values."""
+        x = F.relu(self.fc1(observations))
         x = F.relu(self.fc2(x))
-        return F.log_softmax(self.fc3(x), dim=-1)
+        return F.log_softmax(self.policy_head(x), dim=-1), self.value_head(x).squeeze(-1)
 
-    def get_action(self, obs, deterministic=False):
-        """Given a single observation tensor (140,), return (action, log_prob).
-
-        Args:
-            obs: tensor of shape (140,)
-            deterministic: if True, use argmax instead of sampling
-        Returns:
-            action: int (0-6)
-            log_prob: scalar tensor
-        """
-        with torch.no_grad() if deterministic else torch.enable_grad():
-            log_probs = self.forward(obs.unsqueeze(0)).squeeze(0)
-            if deterministic:
-                action = log_probs.argmax().item()
-            else:
-                dist = torch.distributions.Categorical(logits=log_probs)
-                action = dist.sample().item()
-            return action, log_probs[action]
-
-    def get_actions_batch(self, obs_batch, deterministic=False):
-        """Given a batch of observations (N, 140), return actions and log_probs.
-
-        Returns:
-            actions: list of ints
-            log_probs: tensor of shape (N,)
-        """
-        log_probs_all = self.forward(obs_batch)
+    @torch.no_grad()
+    def act(self, observations, deterministic: bool = False):
+        """Choose one action for each observation (an array of numbers).
+        Returns three arrays: actions, logarithms of their probabilities, and values."""
+        log_probs, values = self.forward(torch.as_tensor(observations, dtype=torch.float32))
         if deterministic:
-            actions = log_probs_all.argmax(dim=1).tolist()
+            actions = log_probs.argmax(dim=-1)
         else:
-            dist = torch.distributions.Categorical(logits=log_probs_all)
-            action_tensor = dist.sample()
-            actions = action_tensor.tolist()
-        selected_log_probs = log_probs_all[range(len(actions)), actions]
-        return actions, selected_log_probs
+            actions = torch.multinomial(log_probs.exp(), 1).squeeze(-1)
+        chosen_log_probs = log_probs.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
+        return actions.numpy(), chosen_log_probs.numpy(), values.numpy()

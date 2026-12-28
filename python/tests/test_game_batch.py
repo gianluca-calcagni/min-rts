@@ -1,0 +1,84 @@
+"""Tests for minrts.game_batch: they play some games on the JS engine."""
+
+import json
+
+import numpy as np
+import pytest
+
+from minrts.game_batch import OVER, PLAYING, STOPPED, GameBatch, GameBatchError
+
+OPTIONS = {"players": "External,External", "length": 5, "seed": 3}
+
+
+def _play_randomly(rounds, **arguments):
+    rng = np.random.default_rng(1)
+    with GameBatch(**arguments) as batch:
+        states = [batch.state]
+        for _ in range(rounds):
+            states.append(batch.step(rng.integers(0, 7, len(batch.state.games))))
+        return states
+
+
+def test_state_of_many_games(node):
+    states = _play_randomly(30, games=5, max_rounds=20, options=OPTIONS)
+    assert states[0].games.tolist() == [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+    assert states[0].players.tolist() == [0, 1] * 5
+    for state, next_state in zip(states, states[1:]):
+        assert state.observations.shape == (len(state.games), 140)
+        assert state.observations.max() == 1
+        assert (state.observations[:, 1] == 1).all(), "each unit sees itself"
+        for game in np.nonzero(next_state.outcomes == PLAYING)[0]:
+            for player in range(2):
+                units = ((next_state.games == game) & (next_state.players == player)).sum()
+                assert units == next_state.unit_counts[game, player]
+    assert (states[20].outcomes != PLAYING).any()
+    assert not (np.array([state.outcomes for state in states[1:20]]) == STOPPED).any()
+
+
+def test_same_seed_same_games(node):
+    first, second = (_play_randomly(15, games=4, workers=2, options=OPTIONS) for _ in range(2))
+    for state, other_state in zip(first, second):
+        assert all((a == b).all() for a, b in zip(state, other_state))
+
+
+def test_workers_play_different_games(node):
+    state = _play_randomly(1, games=4, workers=2, options=OPTIONS)[0]
+    assert state.games.max() == 3
+    state = _play_randomly(12, games=2, workers=2, options=OPTIONS)[-1]
+    assert (state.observations[state.games == 0].sum(axis=0) != state.observations[state.games == 1].sum(axis=0)).any()
+
+
+def test_computer_players(node):
+    states = _play_randomly(60, games=3, max_rounds=60, options={**OPTIONS, "players": "External,Hunter"})
+    assert states[0].results.shape == (3, 1)
+    assert any((state.outcomes == OVER).any() for state in states)
+
+
+def test_other_rules(node, tmp_path):
+    rules = tmp_path / "rules.js"
+    rules.write_text("const gameRules = [ new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];")
+    with GameBatch(1, options={**OPTIONS, "rules": rules}) as batch, GameBatch(1, options=OPTIONS) as normal_batch:
+        assert batch.description["rules"] != normal_batch.description["rules"]
+        for _ in range(10):
+            state = batch.step(np.ones(len(batch.state.games)))
+        assert state.unit_counts.tolist() == [[1, 1]]
+
+
+def test_recordings(node, tmp_path):
+    _play_randomly(12, games=2, max_rounds=5, options={**OPTIONS, "record": "true", "recordings": tmp_path})
+    recordings = [file.read_text().splitlines() for file in tmp_path.iterdir()]
+    assert sorted(map(len, recordings)) == [3, 3, 6, 6, 6, 6]
+    assert json.loads(recordings[0][0])["type"] == "header"
+
+
+def test_mistakes(node):
+    with pytest.raises(GameBatchError):
+        GameBatch(1, options={"length": 99})
+    with pytest.raises(GameBatchError):
+        GameBatch(1, options={"players": "Human,External"})
+    with GameBatch(1, options=OPTIONS) as batch:
+        with pytest.raises(ValueError):
+            batch.step([0])
+        with pytest.raises(ValueError):
+            batch.step([0, 7])
+        assert len(batch.step([0, 0]).games) == 2

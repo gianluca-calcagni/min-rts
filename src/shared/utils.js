@@ -370,16 +370,6 @@ class GameEvent { // Represents what happened to one unit during one round. Even
         this.direction = intent.direction;
     }
 
-    // METHODS //
-    cloneWithoutAttacker() { // Clones the event of a converted unit, but without any detail about its attacker //
-        let event = new GameEvent( this.eventType, this );
-        event.fromX = this.toX;
-        event.fromY = this.toY;
-        event.direction = null;
-        event.previousPlayerId = this.previousPlayerId;
-        return event;
-    }
-
     // FUNCTIONS //
     static getEventsOfRound( previousUnits, units, intents ) { // Gets the events of some round, one per intent. The arguments are the units before the round, the units after the round, and the intents of the round //
         console.assert( previousUnits && units && intents, "Null argument found on function", previousUnits, units, intents );
@@ -473,6 +463,16 @@ class GameEvent { // Represents what happened to one unit during one round. Even
     static isDenied( eventType ) { // Returns true if the event type is about a denied intent //
         console.assert( eventType, "Null argument found on function", eventType );
         return eventType === GameEvent.Type.DeniedLoop || eventType === GameEvent.Type.DeniedHole || eventType === GameEvent.Type.DeniedBlock;
+    }
+
+    // METHODS //
+    cloneWithoutAttacker() { // Clones the event of a converted unit, but without any detail about its attacker //
+        let event = new GameEvent( this.eventType, this );
+        event.fromX = this.toX;
+        event.fromY = this.toY;
+        event.direction = null;
+        event.previousPlayerId = this.previousPlayerId;
+        return event;
     }
 }
 
