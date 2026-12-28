@@ -280,6 +280,7 @@ class ReplayViewer { // Shows a recording on the board //
             ghostsByCell: memory ? this.getGhostsByCell( memory, eventsByUnit ) : {}
         };
         view.spottedUnitIds = this.getSpottedUnitIds( view.piecesByCell );
+        this.boardElement.classList.toggle( "is-two-way", !this.player ); // the orders of all the players are shown
         this.positions.forEach( function( position ) { this.renderPosition( position, view ); }, this );
         if ( isAnimated ) this.renderContestedCells( eventsByUnit, view );
         this.renderHeader();
@@ -315,13 +316,13 @@ class ReplayViewer { // Shows a recording on the board //
             if ( sight && !sight.cells[ this.getCellId( unit.x, unit.y ) ] ) return;
             let event = eventsByUnit[ unit.id ] || null;
 
-            /* A player knows what its own units are about to do. For any other unit, the arrow shows what it has just done */
-            let isIntentKnown = !this.player || unit.playerId === this.player.id;
-            let direction = isIntentKnown ? nextDirections[ unit.id ] : event && event.direction;
+            /* A player knows what its own units are about to do, but not the others */
+            let isOrderKnown = !this.player || unit.playerId === this.player.id;
             piecesByCell[ this.getLocalCellId( unit.x, unit.y ) ] = {
                 unitId: unit.id,
                 faction: this.recording.getFaction( unit.playerId, this.player ),
-                direction: this.getLocalDirection( direction ),
+                isOrderKnown: isOrderKnown,
+                nextDirection: isOrderKnown ? this.getLocalDirection( nextDirections[ unit.id ] ) : null,
                 event: event
             };
         }, this );
@@ -362,37 +363,43 @@ class ReplayViewer { // Shows a recording on the board //
         let isVisible = !view.visibleCells || !!view.visibleCells[ position.cellId ];
         cellElement.classList.toggle( "is-visible", isVisible );
         cellElement.classList.toggle( "was-visited", !!view.visitedCells[ position.cellId ] );
-        positionElement.classList.toggle( "is-fog-edge", !isVisible && position.isFogEdge( view.visibleCells ) );
+        positionElement.classList.toggle( "is-near", !this.player || position.isNearOwnPiece( view.piecesByCell ) ); // without a player, the whole map is lit in the same way
 
         // Units //
         let isInMap = position.type === Position.Type.Internal || position.type === Position.Type.Border;
         let piece = isInMap ? view.piecesByCell[ position.cellId ] : null;
         let ghost = isInMap && !isVisible ? view.ghostsByCell[ position.cellId ] : null;
+        setOutcome( positionElement, null );
         if ( piece ) {
-            this.renderPiece( piece, view.isAnimated, unitElement, stepElement );
+            this.renderPiece( piece, view.isAnimated, positionElement, unitElement, stepElement );
             if ( view.isAnimated && view.spottedUnitIds[ piece.unitId ] ) playSpottedAnimation( piece.faction, cellElement );
         } else if ( ghost ) {
             renderGhost( ghost.unitId, this.recording.unitLabels[ ghost.unitId ], ghost.faction, unitElement, stepElement );
-            if ( ghost.event && view.isAnimated ) playEventAnimation( ghost.event.eventType, null, ghost.faction, Faction.Self, unitElement, stepElement );
+            if ( ghost.event ) {
+                setOutcome( positionElement, ghost.event.eventType, null, Faction.Self, false );
+                if ( view.isAnimated ) playEventAnimation( ghost.event.eventType, null, ghost.faction, Faction.Self, unitElement, stepElement );
+            }
         } else {
-            unitElement.textContent = "";
+            unitElement.removeAttribute( "data-label" );
             unitElement.removeAttribute( "data-unit-id" );
             unitElement.className = "";
             stepElement.className = "";
         }
     }
-    renderPiece( piece, isAnimated, unitElement, stepElement ) { // Shows one unit, its arrow, and what has just happened to it //
-        console.assert( piece && unitElement && stepElement, "Null argument found on method", this, piece, unitElement, stepElement );
-        unitElement.textContent = this.recording.unitLabels[ piece.unitId ];
+    renderPiece( piece, isAnimated, positionElement, unitElement, stepElement ) { // Shows one unit, its arrow, and what has just happened to it //
+        console.assert( piece && positionElement && unitElement && stepElement, "Null argument found on method", this, piece, positionElement, unitElement, stepElement );
+        unitElement.dataset.label = this.recording.unitLabels[ piece.unitId ];
         unitElement.dataset.unitId = piece.unitId;
         unitElement.classList.remove( "is-ghost" );
         unitElement.classList.add( "is-piece" );
         setFactionClass( unitElement, piece.faction );
-        setArrow( stepElement, piece.direction );
-        if ( piece.event && isAnimated ) {
+        setArrow( stepElement, piece.nextDirection );
+        if ( piece.event ) {
             let previousPlayerId = piece.event.previousPlayerId;
             let previousFaction = previousPlayerId ? this.recording.getFaction( previousPlayerId, this.player ) : null;
-            playEventAnimation( piece.event.eventType, this.getLocalDirection( piece.event.direction ), piece.faction, previousFaction, unitElement, stepElement );
+            let direction = this.getLocalDirection( piece.event.direction );
+            setOutcome( positionElement, piece.event.eventType, direction, previousFaction, piece.isOrderKnown );
+            if ( isAnimated ) playEventAnimation( piece.event.eventType, direction, piece.faction, previousFaction, unitElement, stepElement );
         }
     }
     renderContestedCells( eventsByUnit, view ) { // Highlights the empty cells that some units could not enter //

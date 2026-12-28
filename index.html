@@ -4,11 +4,11 @@
     <head>
         <meta charset="utf-8" />
         <title>MIN RTS</title>
-        <link type="text/css" rel="stylesheet" href="style.css" />
-        <script type="text/javascript" src="utils.js"></script>
-        <script type="text/javascript" src="connection.js"></script>
-        <script type="text/javascript" src="hexBoard.js"></script>
-        <script type="text/javascript" src="clientSideController.js"></script>
+        <link type="text/css" rel="stylesheet" href="styles/style.css" />
+        <script type="text/javascript" src="src/shared/utils.js"></script>
+        <script type="text/javascript" src="src/shared/connection.js"></script>
+        <script type="text/javascript" src="src/client/hexBoard.js"></script>
+        <script type="text/javascript" src="src/client/clientSideController.js"></script>
     </head>
 
     <body class="is-body is-textured">
@@ -16,10 +16,10 @@
         <div class="is-header">
             <span class="is-header-title">MIN RTS</span>
             <input id="playToggleButtonElement" type="button"
-                   title="Press P to play/pause"
+                   title="Press P or Space to play/pause, or H to play one round only"
                    value="Play ▶" disabled />
             <span id="statsElement"></span>
-            <span id="recElement"></span>
+            <span id="recElement" title="The server is recording this game"></span>
             <span id="timeElement"></span>
             <input id="resignButtonElement" type="button"
                    title="Give up. A computer player takes your place, so that the others can go on"
@@ -43,7 +43,7 @@
             <input id="serverElement" type="text" placeholder="leave it empty to play in this browser" autocomplete="off" spellcheck="false" />
             <label for="gameIdElement">Game ID</label>
             <input id="gameIdElement" type="text" placeholder="leave it empty to start a new game" autocomplete="off" spellcheck="false" />
-            <input id="connectButtonElement" type="submit" value="Connect" />
+            <input id="connectButtonElement" type="submit" value="Play locally" />
             <p id="noticeElement" role="status"></p>
             <p id="licenseElement">Free software, released under the AGPL v3 license. <a href="https://github.com/gianluca-calcagni/min-rts" target="_blank" rel="noopener">Source code</a></p>
         </form>

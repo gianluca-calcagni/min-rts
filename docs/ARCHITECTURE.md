@@ -33,7 +33,7 @@ With the option `customGames`, a client can ask for a new game with its own opti
 
 ### Class locations
 
-The list of all the files, Python included, is in "File structure" in README.md.
+The list of all the files, Python included, is in "File structure" in README.md. The folders follow the same boundary as the messages: `src/client/` for the pages of the player, `src/server/` for the servers, `src/shared/` for both. The names of the files are unique, so these documents mention them without their folder.
 
 **utils.js — Shared (loaded by both client and server)**
 | Class / Function | Responsibility |
@@ -60,7 +60,7 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `getUpdatedGhosts`, `renderGhost` | Neutral units remembered by the player, and units shown in the fog |
 | `createBoardElement` | Elements of an empty board, for both the game and the replay viewer |
 | `getSpottedUnitIds` | Enemies that have just come into sight |
-| `playAnimation`, `playEventAnimation`, `playContestedAnimation`, `playSpottedAnimation`, `setFactionClass`, `setArrow`, … | Rendering helpers |
+| `playAnimation`, `playEventAnimation`, `playContestedAnimation`, `playSpottedAnimation`, `setFactionClass`, `setArrow`, `setOutcome`, … | Rendering helpers |
 
 **connection.js — Shared (loaded by the client, the replay viewer, and the server)**
 | Class | Responsibility |
@@ -132,7 +132,7 @@ After each round, it also asks each `Bot` for the commands of the next one.
 | `Piece` | Client-side representation of a visible unit: ID, position, faction, next step |
 | `Command` | A player's instruction for one unit for one round, sent to the server |
 | `Order` | A standing order for one unit (move, follow, or march), which may last for many rounds. Unknown to the server |
-| `Pathfinder` | Decides the next step of all the units with a standing order, without letting them block each other |
+| `Pathfinder` | Decides the next step of all the units with a standing order, without letting them block each other. Only the cell of an enemy can be shared, to attack it together |
 | `PlayerMemory` | Standing orders, ghosts, and key of the seat, kept in the session storage so that refreshing the page does not lose them |
 
 **replayController.js — Replay viewer (loaded by replay.html only)**
@@ -321,12 +321,14 @@ The server never trusts a client: it knows the player from its seat, it ignores 
 |---|---|
 | `"Moved"` | Unit moved to `(toX, toY)` — intent was granted, unit changed cells |
 | `"Held"` | Unit held position — intent was granted, unit stayed |
-| `"Defended"` | Unit defended a friendly unit — intent was granted, unit stayed |
+| `"Defended"` | Unit defended a friendly unit from an attack — intent was granted, unit stayed |
 | `"Captured"` | Unit converted another unit — intent was granted, unit stayed |
 | `"Converted"` | Unit was converted to a new player — shows `previousFaction`, `newFaction` and `attackerUnitId`. Its `from`, `to` and `direction` are those of the attacker |
 | `"DeniedLoop"` | Unit's intent was denied due to circular loop |
 | `"DeniedBlock"` | Unit's intent was denied due to movement/conversion block |
-| `"DeniedHole"` | Unit's intent was denied due to targeting a hole |
+| `"DeniedHole"` | Unit's intent was denied due to targeting a hole. It never happens in a game, because the step of an intent always goes to a cell that can be entered: it is only a safety check |
+
+The rules behind each type, and what the player sees, are in `events.html`.
 
 Events are calculated by `GameEvent.getEventsOfRound()` in `utils.js`, starting from recorded units and intents only. The server uses it for live games and `replayController.js` uses it for replays, so both always agree. The same applies to `GameEvent.getKnownEvents()`, which decides what each player is allowed to know.
 
@@ -370,7 +372,7 @@ Events are calculated by `GameEvent.getEventsOfRound()` in `utils.js`, starting 
 
 2. **Event vs state**: `visibleUnits` is the authoritative post-round state. `events` describe what happened during the round (for animations and feedback). The client could reconstruct the display from `visibleUnits` alone, but `events` provide the "what changed" context needed for CSS animations (movement slides, bumps against the next cell, conversion flashes).
 
-3. **Intent direction**: The arrows on the friendly units come from the standing orders, which only the client knows. The queued intents of the enemies are hidden, unless the `ShowIntents` cheat is active. The direction of the last round, needed for animations, is carried in the `events` array's `direction` field.
+3. **Intent direction**: The arrows on the friendly units come from the standing orders, which only the client knows. The queued intents of the enemies are hidden, unless the `ShowIntents` cheat is active. The direction of the last round, needed for the animations and for the signs of the outcomes, is carried in the `events` array's `direction` field.
 
 4. **Contested cells**: When a unit is denied, the `events` entry carries `(toX, toY)` — the cell the unit tried to reach. The client can highlight it as contested.
 
@@ -663,6 +665,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 |---|---|
 | Algorithms are simple, with a name and known implementations **(PO)** | They do not need to be perfect. This applies to pathfinding too. |
 | No external dependencies | No build, no framework, no library in the browser or in Node.js. It is the reason behind many of the choices below. |
+| The pages are at the top of the project, the scripts are in folders | Whoever clones the project opens `index.html` and plays, and the addresses of the pages stay short. The folders show at a glance if a page loads something that it should not. |
 | `Intent` is in `domain.js` | It is tightly coupled with `Round` (resolution) and `Step` (constructor). |
 | The domain classes carry only what the rules need | A unit is its ID, owner, cell and current intent. The past is in `Game.lastRound` only, where `conversions` tells who converted each unit. The Python engine still guesses the intent of the attacker, but this affects its recordings only. |
 | `GameEvent` is the only place that classifies events | Events are calculated from plain records (units before, units after, intents), so the server and the replay viewer share the same code, and old recordings still work. |
@@ -679,7 +682,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | `Kaleido` is the default pattern | It is `Snowflake` plus a randomly chosen cell, which becomes a hole and is reflected through the same 12-fold D6 symmetry (`getSnowflakeSymmetryCoords`). It gives a different terrain to each seed, without any change to the observations of the AI. It never touches a starting cell, nor the origin, and a breadth-first search checks that the map is still connected (`Map.areNonHoleCellsConnected`). After 30 failed attempts the pattern is a plain `Snowflake`. |
 | Starting cells are never holes **(PO)** | With some combinations of map length and degrees of freedom, a starting position would be a hole. The starting positions stay the same, because moving them would become a complex math problem, and that cell becomes a normal one. Same rule in the Python engine. |
 | `SeededRandom` is xoshiro128\*\* | Fast and good 32-bit generator, about 20 lines of plain JS. It is owned by `Game`, and it makes the games reproducible. |
-| The units have no name, and their ID is an emoticon **(PO)** | Each emoticon of the pool `unitEmojis` is used once per game. Only the maps with more units than emoticons (length 25 or more) use them again, with a numeric suffix. In the recordings of the Python engine, whose units are called `u1`, `u2`, and so on, the replay viewer shows an emoticon anyway. |
+| The units have no name, and their ID is an emoticon **(PO)** | Each emoticon of the pool `unitEmojis` is used once per game. Only the maps with more units than emoticons (length 20 or more) use them again, with a numeric suffix. In the recordings of the Python engine, whose units are called `u1`, `u2`, and so on, the replay viewer shows an emoticon anyway. |
 | Game over stops the game for that player | The server ignores any command received after that. |
 
 ### What the players know
@@ -687,7 +690,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | Decision | Rationale |
 |---|---|
 | Principled visibility **(PO)** | See Section 1. Events about units that the player cannot see are not sent, except for the units that the player has just lost. Neutral units seen in the past are remembered as ghosts. |
-| Queued enemy intents are never shown **(PO)** | In a per-player replay, the arrows of the other players show the intent that was just resolved, like in the live game. The global view shows all the queued intents. |
+| Queued enemy intents are never shown **(PO)** | In a per-player replay, the units of the other players have no arrows, like in the live game: the signs of the outcomes show the intents that were just resolved. The global view shows all the queued intents. |
 | Each player has its own coordinates | `globalToLocal` and `localToGlobal` translate everything that travels, so that the starting cell is always (0,0). The rotations are [0,2,4] for the hexagon and [0,3] for the rhombus, i.e. 120° and 180° apart: the "forward" direction is the same for everybody. |
 | The server sends the holes | The client cannot calculate them, because `isHole` depends on the global coordinates. |
 | Factions are swapped for each recipient | Each client sees its own units as `self`, and it cannot tell which seat the others occupy. |
@@ -700,8 +703,9 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | Decision | Rationale |
 |---|---|
 | Standing orders live in the client **(PO)** | The server resolves single-round commands only, and any unit without a command holds. The class `Order` of the client remembers what each unit must reach, follow, or march towards, and sends the next step at each round. A captured unit inherits the order of its attacker. |
-| Pathfinding is prioritized planning with a reservation table | A known and simple algorithm, the technique behind Cooperative A* (Silver, 2005), here with a look-ahead of one step: the units closer to their target choose first (then by unit ID) and reserve their next cell; the others take an equivalent free cell, or hold. Hence friendly units never block each other. It ignores the units of the other players. As a consequence, only one unit at a time steps into the same target, even when attacking or defending. The bots do not use it. |
-| Marching units can attack the same target together **(PO)** | It is the manual override of the rule above. When the next cell of a marching unit (steered with the arrow keys) holds an enemy or neutral unit, no reservation is needed. If one attacker is under attack, the other one still captures. If the target moves away, the attackers block each other for one round. |
+| Pathfinding is prioritized planning with a reservation table | A known and simple algorithm, the technique behind Cooperative A* (Silver, 2005), here with a look-ahead of one step: the units closer to their target choose first (then by unit ID) and reserve their next cell; the others take an equivalent free cell, or hold. Hence friendly units never block each other. It does not predict what the units of the other players will do. As a consequence, only one unit at a time steps into the same free cell, or defends the same friend. The bots do not use it. |
+| Many units attack the same target together **(PO)** | The cell of an enemy or neutral unit does not need any reservation, neither for the units that chase it nor for the marching ones. A single attacker is stopped by any enemy that attacks it, even by its own target, while two of them are not. If the target moves away, the attackers block each other for one round. Measured at length 7 with a scripted player in place of the human, 100 games for each case: chasing in pairs, it wins 85% of the games instead of 27% against `Defensive`, 33% instead of 3% against `Aggressive`, and 11% instead of none against `Hunter`. |
+| A unit goes around an attacker only if the route is just as short | It joins the attack when it can. Otherwise it steps into the attacker from behind, which defends it. Tried and rejected: always looking for another side of the target, even with a longer route. More units attack together, but nobody defends them, and the same scripted player wins less often. |
 | No breadth-first search **(PO)** | It was wanted only if faster. Measured in Chrome at length 9: a textbook BFS is 3 to 26 times slower. An optimised one, which remembers the distances from each target, is faster with 15 units chasing or sharing a target, but about twice as slow with 3 units, and much slower in the first round. The current algorithm takes 5 to 25 microseconds per round. Known limitation: with many holes (`dof` equal to `Four` or `Three`), about 8% of the long journeys never arrive, because the unit goes back and forth in front of a hole. |
 | The client waits for the result of a round before sending new commands | Each command is a step from the current position, so it makes no sense once the round is resolved. |
 

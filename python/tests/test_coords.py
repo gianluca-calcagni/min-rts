@@ -1,10 +1,9 @@
 """Tests for minrts.coords — ported from the tests of the coordinates and of the maps in tests.js."""
 
-import pytest
 from minrts.coords import (
-    Sextant, get_sextant, get_turns_number, rotate_by_multiple_sextants,
+    Sextant, get_sextant, rotate_by_multiple_sextants,
     MapShape, MapDegreesOfFreedom,
-    math_mod, is_hole, is_valid_canonical_position, get_canonical_coords,
+    is_hole, is_valid_canonical_position, get_canonical_coords,
     global_to_local, local_to_global, rotate_direction,
 )
 
@@ -75,6 +74,13 @@ class TestCanonicalCoords:
     def test_hexagon_ne_wrap_valid(self):
         cx, cy = get_canonical_coords(3, 0, 3, MapShape.Hexagon)
         assert is_valid_canonical_position(cx, cy, 3, MapShape.Hexagon)
+
+    def test_valid_positions_include_the_edges(self):
+        for shape in (MapShape.Hexagon, MapShape.Rhombus):
+            for x in range(-5, 6):
+                for y in range(-5, 6):
+                    is_canonical = get_canonical_coords(x, y, 4, shape) == (x, y)
+                    assert is_valid_canonical_position(x, y, 4, shape) == is_canonical
 
     def test_hexagon_idempotent(self):
         cx, cy = get_canonical_coords(1, 2, 4, MapShape.Hexagon)

@@ -87,7 +87,7 @@ def export_model(model_file: str, script_file: str):
 def main():
     parser = argparse.ArgumentParser(description="Export a trained model to the JS side")
     parser.add_argument("model", help="file of a model trained by train_ppo.py or train_ppo_js.py")
-    parser.add_argument("--output", default=os.path.join(_REPOSITORY, "trainedModel.js"),
+    parser.add_argument("--output", default=os.path.join(_REPOSITORY, "src", "server", "trainedModel.js"),
                         help="script to write (trainedModel.js of this repository by default)")
     args = parser.parse_args()
     export_model(args.model, args.output)

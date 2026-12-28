@@ -124,8 +124,8 @@ def is_valid_canonical_position(x: int, y: int, length: int, shape: MapShape) ->
                 y > -length and y < length and
                 x + y > -length and x + y < length)
     else:  # Rhombus
-        return (x > -(length - 1) and x < length - 1 and
-                y > -(length - 1) and y < length - 1)
+        return (x > -length and x < length and
+                y > -length and y < length)
 
 
 def get_canonical_coords(x: int, y: int, length: int, shape: MapShape):

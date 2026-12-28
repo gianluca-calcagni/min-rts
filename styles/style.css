@@ -1,0 +1,874 @@
+/* =====================================================
+   MIN RTS — style.css
+   =====================================================
+
+   Rules never mention actual colours: they refer to what a colour means
+   (e.g. --color-first-enemy), and that meaning is mapped to the palette
+   in one place only, i.e. the root variables below.
+
+   Light and dark: the floor of the board is dim, and the pieces are the only
+   bright things. The light comes from the north-west: the pieces are convex
+   like the stones of the game of Go, while the cells are shallow bowls.
+   ===================================================== */
+
+/* Font of all the pages. One file contains all the weights. Its license is in the same folder */
+@font-face {
+    font-family: 'IBM Plex Sans';
+    font-weight: 100 700;
+    font-display: swap;
+    src: url( "../assets/fonts/IBMPlexSans.woff2" ) format( "woff2" );
+}
+
+/* Root variables */
+:root {
+    /* PALETTE — Bang Wong colour-blind-safe palette, plus silver.
+       To be used in this block only: anywhere else, use the semantic colours */
+    --black-rgb:           0,   0,   0;
+    --skyBlue-rgb:        86, 180, 233;
+    --bluishGreen-rgb:     0, 158, 115;
+    --yellow-rgb:        240, 228,  66;
+    --blue-rgb:            0, 114, 178;   /* not used yet */
+    --vermillion-rgb:    213,  94,   0;
+    --reddishPurple-rgb: 204, 121, 167;
+    --silver-rgb:        192, 192, 192;
+    --white-rgb:         255, 255, 255;
+
+    /* SEMANTIC COLOURS — factions. The names match the enum Faction in utils.js */
+    --color-self:          rgb( var(--skyBlue-rgb) );
+    --color-first-enemy:   rgb( var(--vermillion-rgb) );
+    --color-second-enemy:  rgb( var(--reddishPurple-rgb) );
+    --color-neutral:       rgb( var(--silver-rgb) );
+    --color-neutral-stone: rgb(  43,  48,  55 );                  /* the neutral pieces are dark, like a lamp that is off, with a rim of their colour */
+    --color-selection:     rgb( var(--white-rgb) );               /* ring of the selected pieces */
+
+    /* SEMANTIC COLOURS — messages */
+    --color-gain:          rgb( var(--skyBlue-rgb) );             /* the player got some units, or won */
+    --color-loss:          rgb( var(--vermillion-rgb) );          /* the player lost some units, or the game */
+    --color-order:         rgb( var(--yellow-rgb) );              /* what a piece is about to do */
+    --color-worked:        rgb(  47, 199, 154 );                  /* a piece captured or defended the next one. Lighter than the bluish green, because the floor is dim */
+    --color-worked-halo:   rgba( 47, 199, 154, 0.35 );
+    --color-stopped:       rgb( 217, 210, 200 );                  /* the last intent of a piece was denied, and the cell it could not enter */
+    --color-denied:        rgba( var(--white-rgb), 0.9 );         /* flash of a denied unit */
+    --color-discovery:     rgb( 150, 157, 168 );                  /* floor that falls into a hole that has just been discovered */
+    --color-recording:     rgba( var(--vermillion-rgb), 0.85 );   /* the game is being recorded */
+    --color-selection-box: var(--color-selection);                /* drag-to-select box */
+
+    /* SEMANTIC COLOURS — page. The -rgb variants are for use with rgba() at arbitrary opacity */
+    --color-background:    rgb(  10,  12,  15 );
+    --color-text:          rgba( var(--white-rgb), 0.9 );
+    --color-text-rgb:      var(--white-rgb);
+    --color-text-inverted: rgb( var(--black-rgb) );               /* text on a light surface */
+    --color-active-rgb:    var(--skyBlue-rgb);                    /* buttons that are hovered or switched on */
+    --color-heading-rgb:   var(--yellow-rgb);
+    --color-link:          rgb( var(--skyBlue-rgb) );
+    --color-keyboard-key:  rgb( var(--silver-rgb) );
+    --color-keyboard-edge: rgba( var(--black-rgb), 0.25 );
+
+    /* SEMANTIC COLOURS — board */
+    --color-light:         rgba( var(--white-rgb), 0.50 );        /* light reflected by the pieces */
+    --color-shade:         rgba( var(--black-rgb), 0.50 );        /* side of the pieces that is not lit */
+    --color-half-shade:    rgba( var(--black-rgb), 0.27 );
+    --color-shadow:        rgba( var(--black-rgb), 0.60 );        /* shadow dropped by the pieces */
+    --color-cell-occupied: rgb(  96, 103, 114 );                  /* visible cell below a piece of the player */
+    --color-cell-near:     rgb(  89,  96, 106 );                  /* visible cell next to a piece of the player */
+    --color-cell-far:      rgb(  74,  80,  90 );                  /* any other visible cell */
+    --color-cell-visited:  rgb(  42,  47,  54 );                  /* cell in the fog that the player has seen in the past */
+    --color-cell-fog:      rgb(  21,  25,  29 );                  /* cell never seen */
+    --color-cell-text:     rgba( var(--white-rgb), 0.35 );
+    --color-bowl-lit:      rgba( var(--white-rgb), 0.13 );        /* the lit wall and the dark rim of a visible cell */
+    --color-bowl-dark:     rgba( var(--black-rgb), 0.42 );
+    --color-bowl-lit-fog:  rgba( var(--white-rgb), 0.05 );        /* the same, in the fog */
+    --color-bowl-dark-fog: rgba( var(--black-rgb), 0.18 );
+    --color-hole:          var(--color-background);               /* it looks like a missing tile */
+    --color-xen:           rgb( var(--bluishGreen-rgb) );         /* position that should not exist */
+
+    /* Geometry of the board */
+    --step: 41.6px;                                   /* distance between the centres of two adjacent cells */
+    --row:  calc( var(--step) * 0.8660 );             /* distance between two rows */
+    --w:    calc( var(--step) * 0.955 );              /* width of a cell */
+    --h:    calc( var(--w) * 1.1547 );                /* height of a cell */
+    --m:    calc( ( var(--step) - var(--w) ) / 2 );   /* margin of a cell */
+    --size: calc( var(--step) * 0.80 );               /* diameter of a piece. It is always the same, unless something has just happened to it */
+}
+
+/* Body */
+.is-body {
+    background: var(--color-background);
+    font-family: 'IBM Plex Sans', Arial, sans-serif;
+}
+/* One large and faint grid. It fades near the board, so that it never competes with it */
+.is-textured::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'187'%20height%3D'324'%3E%3Cpath%20d%3D'M93.5%200L187%2054V162L93.5%20216L0%20162V54ZM93.5%20216V324'%20fill%3D'none'%20stroke%3D'rgba(255%2C255%2C255%2C0.05)'%2F%3E%3C%2Fsvg%3E");
+    -webkit-mask-image: radial-gradient( circle 58vw at 50% 54%, transparent 50%, var(--color-background) 100% );
+            mask-image: radial-gradient( circle 58vw at 50% 54%, transparent 50%, var(--color-background) 100% );
+}
+
+/* Drag-to-select box */
+.is-selection-box {
+    position: absolute;
+    z-index: 1090;
+    border: 3px dashed var(--color-selection-box);
+    visibility: hidden;
+}
+
+/* Header bar.
+   position: fixed keeps it viewport-anchored at all zoom
+   levels and scroll positions. z-index ensures it sits
+   above the board and any absolutely-positioned elements. */
+.is-header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 20px;
+    gap: 0;
+    background: var(--color-background);
+    border-bottom: 1px solid rgba( var(--color-text-rgb), 0.07 );
+    user-select: none;
+    pointer-events: none;
+}
+
+/* Push board below the fixed header */
+#boardElement {
+    margin-top: 44px;
+}
+
+.is-header-title {
+    color: rgba( var(--color-text-rgb), 0.55 );
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin-right: 20px;
+    flex-shrink: 0;
+}
+
+/* Buttons and lists */
+.is-header > :is( input[type="button"], select ) {
+    pointer-events: auto;
+    background: var(--color-background);
+    border: 1px solid rgba( var(--color-text-rgb), 0.16 );
+    color: rgba( var(--color-text-rgb), 0.72 );
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    height: 26px;
+    padding: 4px 14px;
+    border-radius: 3px;
+    cursor: pointer;
+    margin-right: 8px;
+    flex-shrink: 0;
+    transition: border-color 0.2s, color 0.2s;
+}
+.is-header > :is( input[type="button"], select ):hover {
+    border-color: rgba( var(--color-active-rgb), 0.55 );
+    color: rgba( var(--color-active-rgb), 0.9 );
+}
+.is-header > select {
+    padding: 4px 8px;
+    max-width: 160px;
+}
+/* The main button. JS adds class is-playing while the game goes on by itself */
+.is-header > #playToggleButtonElement {
+    border-color: rgb( var(--color-active-rgb) );
+    color: rgb( var(--color-active-rgb) );
+}
+.is-header > #playToggleButtonElement.is-playing {
+    background: rgba( var(--color-active-rgb), 0.18 );
+}
+
+/* Slider of the rounds (replay.html) */
+#roundElement {
+    pointer-events: auto;
+    width: 200px;
+    margin: 0 16px 0 8px;
+    accent-color: rgb( var(--color-active-rgb) );
+    cursor: pointer;
+}
+
+/* Controls that make no sense yet */
+.is-header > :disabled {
+    opacity: 0.4;
+}
+.is-header > :is( input[type="button"], input[type="range"], select ):disabled {
+    pointer-events: none;
+}
+
+/* Stats — flex:1 so it fills remaining space; JS populates it.
+   The change of the last round, if any, is the only part with a colour */
+#statsElement {
+    flex: 1;
+    margin-left: 20px;
+    color: rgba( var(--color-text-rgb), 0.60 );
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.is-header strong {
+    color: rgb( var(--color-text-rgb) );
+    font-weight: 600;
+}
+#statsElement > .is-gain,
+#statsElement > .is-loss {
+    margin-left: 8px;
+    font-style: normal;
+    font-weight: 600;
+}
+#statsElement > .is-gain {
+    color: var(--color-gain);
+}
+#statsElement > .is-loss {
+    color: var(--color-loss);
+}
+
+/* Final banner — JS adds is-victory or is-defeat when the game is over */
+#statsElement.is-victory {
+    color: var(--color-gain);
+    font-weight: 600;
+}
+#statsElement.is-defeat {
+    color: var(--color-loss);
+    font-weight: 600;
+}
+
+/* The server is gone — the text explains why */
+#statsElement.is-disconnected {
+    color: var(--color-text);
+    font-weight: 600;
+}
+
+/* REC indicator — sits left of the round counter.
+   JS sets innerHTML to e.g. "REC ●" when live, "" otherwise.
+   The dot echoes a recording-light convention. */
+#recElement {
+    color: var(--color-recording);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-right: 8px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+/* Units of each player (replay.html). The factions have the same colours as on the board */
+#statsElement > span {
+    margin-right: 16px;
+}
+#statsElement > .is-self         { color: var(--color-self); }
+#statsElement > .is-first-enemy  { color: var(--color-first-enemy); }
+#statsElement > .is-second-enemy { color: var(--color-second-enemy); }
+#statsElement > .is-neutral      { color: var(--color-neutral); }
+
+/* Round / time — JS populates it */
+#timeElement {
+    color: rgba( var(--color-text-rgb), 0.60 );
+    font-size: 15px;
+    margin-right: 20px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.is-header > #tipsButtonElement {
+    margin-right: 0;
+}
+/* The first click on the Resign button asks for confirmation */
+.is-header > #resignButtonElement.is-confirming {
+    border-color: currentColor;
+    color: var(--color-loss);
+}
+
+/* Once the game is over, the New game button is highlighted like the final banner */
+.is-header > #statsElement.is-victory ~ #newGameButtonElement {
+    border-color: currentColor;
+    color: var(--color-gain);
+}
+.is-header > #statsElement.is-defeat ~ #newGameButtonElement {
+    border-color: currentColor;
+    color: var(--color-loss);
+}
+.is-header > #statsElement.is-disconnected ~ #newGameButtonElement {
+    border-color: currentColor;
+    color: var(--color-text);
+}
+
+/* Server form (index.html) and server page (server_cli.html) */
+#serverFormElement:not([hidden]) {
+    display: grid;
+    grid-template-columns: max-content 320px;
+    align-items: center;
+    justify-content: center;
+    gap: 12px 16px;
+    margin-top: 20vh;
+    color: var(--color-text);
+    font-size: 13px;
+}
+#serverFormElement > input {
+    padding: 6px 10px;
+    background: var(--color-background);
+    border: 1px solid rgba( var(--color-text-rgb), 0.28 );
+    border-radius: 3px;
+    color: var(--color-text);
+    font: inherit;
+}
+#serverFormElement > input:focus {
+    outline: none;
+    border-color: rgba( var(--color-active-rgb), 0.85 );
+}
+#serverFormElement > #connectButtonElement {
+    grid-column: 2;
+    cursor: pointer;
+}
+#serverFormElement > #connectButtonElement:hover {
+    color: rgb( var(--color-active-rgb) );
+}
+#serverFormElement > #noticeElement {
+    grid-column: 1 / -1;
+    justify-self: center;
+    max-width: 420px;
+    min-height: 3em;
+    margin: 0;
+    text-align: center;
+}
+#serverFormElement > #licenseElement {
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin: 0;
+    color: rgba( var(--color-text-rgb), 0.6 );
+}
+#serverFormElement > #licenseElement > a {
+    color: var(--color-link);
+}
+
+/* Text in place of the board (replay.html) */
+.is-notice {
+    max-width: 420px;
+    margin: 20vh auto 0;
+    color: var(--color-text);
+    font-size: 13px;
+    text-align: center;
+}
+
+/* Page of the server */
+.is-server {
+    display: grid;
+    grid-template-columns: 280px minmax( 0, 1fr );
+    gap: 32px;
+    margin: 0;
+    padding: 16px 20px;
+    color: var(--color-text);
+    font-size: 13px;
+}
+.is-server h2 {
+    margin: 0 0 12px;
+    font-size: 15px;
+}
+.is-server a {
+    color: var(--color-link);
+}
+.is-server fieldset {
+    margin: 0 0 10px;
+    padding: 0;
+    border: none;
+}
+.is-server legend {
+    padding: 0 0 3px;
+    color: rgba( var(--color-text-rgb), 0.7 );
+}
+.is-server label {
+    display: block;
+}
+.is-server input,
+.is-server select {
+    padding: 4px 8px;
+    background: var(--color-background);
+    border: 1px solid rgba( var(--color-text-rgb), 0.28 );
+    border-radius: 3px;
+    color: var(--color-text);
+    font: inherit;
+}
+.is-server :is( input, select ):focus-visible {
+    outline: none;
+    border-color: rgba( var(--color-active-rgb), 0.85 );
+}
+.is-server input[type="checkbox"] {
+    margin: 0 6px 0 0;
+    accent-color: rgb( var(--color-active-rgb) );
+    vertical-align: middle;
+}
+.is-server input[type="checkbox"]:focus-visible {
+    outline: 1px solid rgb( var(--color-active-rgb) );
+}
+.is-server input[type="button"] {
+    cursor: pointer;
+}
+.is-server input[type="button"]:not(:disabled):hover {
+    color: rgb( var(--color-active-rgb) );
+}
+.is-server input:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+#settingsElement :is( select, input[type="text"], input[type="number"] ) {
+    box-sizing: border-box;
+    width: 100%;
+    margin-bottom: 3px;
+}
+.is-server table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.is-server td {
+    padding: 8px 16px 8px 0;
+    border-bottom: 1px solid rgba( var(--color-text-rgb), 0.15 );
+    vertical-align: top;
+}
+.is-server td > input[type="button"] {
+    margin: 0 6px 6px 0;
+}
+#prepareButtonElement {
+    margin: 12px 0 28px;
+}
+#terminalElement {
+    height: 40vh;
+    padding: 10px 14px;
+    overflow-y: auto;
+    border: 1px solid rgba( var(--color-text-rgb), 0.28 );
+    border-radius: 3px;
+    font: 13px/1.6 monospace;
+}
+#outputElement {
+    white-space: pre-wrap;
+}
+#outputElement > a,
+#recordingsElement > a {
+    display: block;
+}
+#recordingsElement:not([hidden]) {
+    max-height: 20vh;
+    margin-bottom: 28px;
+    overflow-y: auto;
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+#terminalElement input {
+    width: 80%;
+    padding: 0;
+    background: transparent;
+    border: none;
+}
+@media ( max-width: 900px ) {
+    .is-server {
+        grid-template-columns: minmax( 0, 1fr );
+    }
+}
+
+/* Hex board layout */
+.is-board {
+    display: grid;
+    justify-content: center;
+}
+.is-row {
+    display: flex;
+}
+.is-row:nth-child(odd) {
+    padding-left: calc( var(--step) / 2 );
+}
+.is-cell {
+    display: inline-grid;
+    vertical-align: top;
+    width: var(--w);
+    height: var(--h);
+    margin: var(--m);
+    margin-bottom: calc( var(--row) - var(--h) - var(--m) );
+    clip-path: polygon( 0% 25%, 0% 75%, 50% 100%, 100% 75%, 100% 25%, 50% 0% );
+    transition: 0.35s ease;
+
+    align-items: center;
+    /* Default opaque background — prevents the body's
+       background from creeping through any cell whose state-specific
+       rule does not set its own background (e.g. is-border + is-internal,
+       is-hole, edge cases during transitions). */
+    background: var(--color-background);
+    box-sizing: border-box;
+    color: var(--color-cell-text);
+    cursor: default;
+    font-family: 'IBM Plex Sans', Arial, sans-serif;
+    font-size: calc( var(--w) / 3 );
+    text-align: center;
+    user-select: none;
+}
+/* Default opaque background — prevents the body's
+    background from creeping through any cell whose state-specific
+    rule does not set its own background (e.g. is-border + is-internal,
+    is-hole, edge cases during transitions). */
+.is-border {
+    background: var(--color-background);
+}
+.is-internal {
+    background: var(--color-background);
+}
+.is-hole {
+    background: var(--color-hole);
+}
+
+/* Cells: shallow bowls. Under a light from the north-west, a bowl has its bright
+   side on the south-east and its deepest shade on the north-west: the opposite of a
+   piece. The visible ones are lit by the pieces of the player, so they are dimmer
+   where the light ends: JS adds is-near to the positions next to those pieces. */
+:is( .is-internal, .is-border ) > .is-cell {
+    background-color: var(--color-cell-fog);
+    background-image: radial-gradient( ellipse 80% 80% at 64% 70%, var(--color-bowl-lit-fog) 0%, transparent 50%, var(--color-bowl-dark-fog) 100% );
+}
+:is( .is-internal, .is-border ) > .is-cell.was-visited {
+    background-color: var(--color-cell-visited);
+}
+:is( .is-internal, .is-border ) > .is-cell.is-visible {
+    background-color: var(--color-cell-far);
+    background-image: radial-gradient( ellipse 80% 80% at 64% 70%, var(--color-bowl-lit) 0%, transparent 50%, var(--color-bowl-dark) 100% );
+}
+:is( .is-internal, .is-border ).is-near > .is-cell.is-visible {
+    background-color: var(--color-cell-near);
+}
+:is( .is-internal, .is-border ).is-near > .is-piece.is-self + .is-cell.is-visible {
+    background-color: var(--color-cell-occupied);
+}
+
+/* Invisible / hole / xen */
+.is-external {
+    visibility: hidden;
+}
+.is-hole > .is-cell {
+    background: var(--color-hole);
+}
+.is-xen {
+    background: var(--color-xen);
+}
+
+/* Arrows: what a piece is about to do. They are darts just outside the piece, so that they
+   cover neither the emoticon nor the ring. The shadow separates them from what is below. */
+[class*="arrow-"] {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    width: calc( var(--step) * 1.4 );
+    height: calc( var(--step) * 1.4 );
+    margin-top: calc( var(--m) + var(--h) / 2 - var(--step) * 0.7 );
+    margin-left: calc( var(--step) * -0.2 );
+    filter: drop-shadow( 0 0 1px var(--color-background) ) drop-shadow( 0 0 1px var(--color-background) );
+}
+[class*="arrow-"]::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: var(--color-order);
+    clip-path: var(--dart);
+    transition: clip-path 0.35s ease;
+}
+.arrow-north-east { --dart: polygon( 74.64% 7.32%, 69.97% 31.84%, 65.71% 22.78%, 55.74% 23.62% ); --lane: 7.42% 4.29%; }
+.arrow-east       { --dart: polygon( 99.29% 50.00%, 75.71% 58.21%, 81.43% 50.00%, 75.71% 41.79% ); --lane: 0.00% 8.57%; }
+.arrow-south-east { --dart: polygon( 74.64% 92.68%, 55.74% 76.38%, 65.71% 77.22%, 69.97% 68.16% ); --lane: -7.42% 4.29%; }
+.arrow-south-west { --dart: polygon( 25.36% 92.68%, 30.03% 68.16%, 34.29% 77.22%, 44.26% 76.38% ); --lane: -7.42% -4.29%; }
+.arrow-west       { --dart: polygon( 0.71% 50.00%, 24.29% 41.79%, 18.57% 50.00%, 24.29% 58.21% ); --lane: 0.00% -8.57%; }
+.arrow-north-west { --dart: polygon( 25.36% 7.32%, 44.26% 23.62%, 34.29% 22.78%, 30.03% 31.84% ); --lane: 7.42% -4.29%; }
+
+/* When the orders of all the players are shown, two pieces may be about to attack each
+   other. Their arrows keep to the right, like on a road, so that they do not overlap */
+.is-two-way [class*="arrow-"]::before { translate: var(--lane); }
+
+/* Outcomes: what a piece has just done. JS adds them to the position, together with the
+   direction (toward-*). They are drawn as if the direction was the east, then rotated.
+   Success and failure have different shapes too, so the colours are not essential. */
+[class*="outcome-"]::after {
+    content: "";
+    position: absolute;
+    z-index: 2;             /* above the glow, below all the pieces */
+    pointer-events: none;
+    width: calc( var(--step) * 2 );
+    height: calc( var(--step) * 2 );
+    margin-top: calc( var(--m) + var(--h) / 2 - var(--step) );
+    margin-left: calc( var(--step) * -1.5 );
+    transform: rotate( var(--angle) );
+    opacity: calc( var(--strength) * var(--fade, 1) );
+}
+.toward-north-east { --angle: -60deg; }
+.toward-east       { --angle:   0deg; }
+.toward-south-east { --angle:  60deg; }
+.toward-south-west { --angle: 120deg; }
+.toward-west       { --angle: 180deg; }
+.toward-north-west { --angle: 240deg; }
+
+/* It moved: the light that it has left on the floor, from the centre of the previous cell.
+   The trail is as wide as the piece, and it has the same colour. The masks make the sides
+   soft, and remove what is below the piece, because the copies on the borders are transparent */
+.outcome-moved { --strength: 0.75; }
+.outcome-moved::after {
+    --trail-sides: linear-gradient( to bottom, transparent 35.5%, var(--color-background) 42%, var(--color-background) 58%, transparent 64.5% );
+    --trail-end:   radial-gradient( circle closest-side, transparent 25%, var(--color-background) 26% );
+    width: calc( var(--step) * 3 );
+    height: calc( var(--step) * 3 );
+    margin-top: calc( var(--m) + var(--h) / 2 - var(--step) * 1.5 );
+    margin-left: calc( var(--step) * -2 );
+    background: linear-gradient( to right, transparent 3%, var(--stone-color) 39% );
+    clip-path: inset( 30% 50% 30% 0 );   /* also far from the edges of the box, which would be visible as thin lines */
+    -webkit-mask-image: var(--trail-sides), var(--trail-end);
+            mask-image: var(--trail-sides), var(--trail-end);
+    -webkit-mask-composite: source-in;
+            mask-composite: intersect;
+}
+/* It captured or defended the piece in the next cell: an arc of light. A defence is quieter */
+.outcome-captured { --strength: 1; }
+.outcome-defended { --strength: 0.45; }
+:is( .outcome-captured, .outcome-defended )::after {
+    background: radial-gradient( closest-side,
+        transparent 40%, var(--color-worked-halo) 45.5%, var(--color-worked) 46.5%,
+        var(--color-worked) 50.5%, var(--color-worked-halo) 51.5%, transparent 60% );
+    clip-path: polygon( 50% 50%, 100% 14%, 100% 86% );
+}
+/* It was stopped: a small wall. It is inside the cell of the piece that was stopped */
+.outcome-stopped { --strength: 0.85; }
+.outcome-stopped::after {
+    background: var(--color-stopped);
+    clip-path: inset( 40% 25.6% 40% 72% round 1px );
+}
+
+/* It has just changed owner: a thin ring that shows the previous one. The neutral
+   pieces are dark, so their ring is dark too: a light one would look like a selection */
+.was-self         { --previous-color: var(--color-self); }
+.was-first-enemy  { --previous-color: var(--color-first-enemy); }
+.was-second-enemy { --previous-color: var(--color-second-enemy); }
+.was-neutral      { --previous-color: var(--color-neutral-stone); }
+:is( .was-self, .was-first-enemy, .was-second-enemy, .was-neutral ) > .is-piece::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: calc( var(--size) * 0.07 ) solid var(--previous-color);
+    border-radius: 50%;
+    --strength: 1;
+    --fade: 1;
+}
+
+/* The pieces that show their order too forget their last outcome soon, otherwise there
+   would be too many signs around them */
+.is-brief::after,
+.is-brief > .is-piece::before {
+    animation: outcome-animation 1.4s ease forwards;
+}
+@keyframes outcome-animation {
+    60%  { opacity: calc( var(--strength) * var(--fade, 1) ); }
+    100% { opacity: 0; }
+}
+/* While a piece slides, its trail grows behind it. Same duration as anim-move-* */
+.outcome-moved:has( > .is-piece[class*="anim-move-"] )::after {
+    animation: trail-animation 0.35s ease;
+}
+.outcome-moved.is-brief:has( > .is-piece[class*="anim-move-"] )::after {
+    animation: outcome-animation 1.4s ease forwards, trail-animation 0.35s ease;
+}
+@keyframes trail-animation {
+    0% { clip-path: inset( 30% 83.3% 30% 0 ); }
+}
+
+/* Pieces: stones, convex and lit from the north-west. The only ones without light are
+   the neutral ones, which are dark with a rim, like a lamp that is off.
+   The emoticon is drawn by the pseudo-element ::after, because it has only the shades of
+   its own stone: whose piece it is comes before what it is. JS sets data-label. */
+.is-piece {
+    cursor: pointer;
+    position: absolute;
+    z-index: 3;
+    display: inline-grid;   /* a block would go below the empty arrow of a unit that holds */
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    margin-top: calc( var(--m) + ( var(--h) - var(--size) ) / 2 );
+    margin-left: calc( ( var(--step) - var(--size) ) / 2 );
+    border-radius: 50%;
+    background-color: var(--stone-color);
+    background-image:
+        radial-gradient( ellipse 22% 14% at 33% 23%, var(--color-light), transparent ),
+        radial-gradient( circle calc( var(--size) * 0.78 ) at 36% 30%,
+            var(--color-light)         0%,
+            transparent               42%,
+            var(--color-half-shade)   80%,
+            var(--color-shade)       100% );
+    box-shadow: calc( var(--size) * 0.04 ) calc( var(--size) * 0.09 ) calc( var(--size) * 0.13 ) var(--color-shadow);
+    font-size: calc( var(--size) * 0.70 );
+    line-height: 1;
+    user-select: none;
+}
+.is-piece::after {
+    content: attr( data-label );
+    white-space: nowrap;
+    filter: grayscale( 1 ) brightness( 0.80 ) contrast( 2.1 );
+    mix-blend-mode: luminosity;
+}
+
+/* Factions. The label needs the colour too, for the glow of its piece */
+.is-piece.is-self,         label:has( > .is-piece.is-self )         { --stone-color: var(--color-self); }
+.is-piece.is-first-enemy,  label:has( > .is-piece.is-first-enemy )  { --stone-color: var(--color-first-enemy); }
+.is-piece.is-second-enemy, label:has( > .is-piece.is-second-enemy ) { --stone-color: var(--color-second-enemy); }
+.is-piece.is-neutral {
+    --stone-color: var(--color-neutral-stone);
+    border: 1.3px solid var(--color-neutral);
+    box-sizing: border-box;
+    background-origin: border-box;
+    font-size: calc( var(--size) * 0.63 );
+}
+/* The dark emoticons would disappear on a dark stone */
+.is-piece.is-neutral::after {
+    filter: grayscale( 1 ) contrast( 0.30 ) brightness( 1.55 );
+    mix-blend-mode: normal;
+}
+
+/* Glow. It belongs to the position, because it must stay below all the pieces nearby.
+   When a piece moves, its light appears where it arrives */
+label:has( > .is-piece:not( .is-neutral ) )::before {
+    content: "";
+    position: absolute;
+    z-index: 1;             /* above all the cells, below all the pieces */
+    pointer-events: none;
+    width: calc( var(--step) * 1.9 );
+    height: calc( var(--step) * 1.9 );
+    margin-top: calc( var(--m) + var(--h) / 2 - var(--step) * 0.95 );
+    margin-left: calc( var(--step) * -0.45 );
+    background: radial-gradient( closest-side, var(--stone-color) 35%, transparent );
+    opacity: calc( var(--glow, 0.30) * var(--fade, 1) );
+    animation: glow-animation 0.35s ease;
+}
+label:has( > .is-piece.is-friendly.is-selected ) { --glow: 0.75; }
+label:has( > .is-piece.is-ghost )                { --glow: 0.12; }
+@keyframes glow-animation {
+    0% { opacity: 0; }
+}
+
+/* Selected piece: a ring, and more light */
+.is-piece.is-friendly.is-selected {
+    outline: 2px solid var(--color-selection);
+    outline-offset: 1px;
+}
+
+/* Ghost — a unit that is not visible, but the player knows something about it:
+   either a neutral piece where it was seen the last time, or a piece of the
+   player that has just been converted out of sight. */
+.is-piece.is-ghost {
+    cursor: default;
+    opacity: 0.4;
+}
+
+/* Border cells (toroidal map edge): faded copies of the cells on the other side of the map.
+   Those in the fog are hidden */
+.is-border {
+    --fade: 0.42;
+}
+.is-border > * {
+    opacity: var(--fade);
+}
+.is-border > .is-cell:not(.is-visible):not(:hover) {
+    background: var(--color-background);
+    color: var(--color-background);
+}
+
+/* Hover states.
+   JS adds is-twin-hovered to the internal position whose
+   copy on the border of the map is being hovered. */
+.is-cell:hover,
+.is-twin-hovered > .is-cell {
+    filter: brightness( 125% );
+    color: var(--color-text);
+}
+.is-piece:hover,
+.is-twin-hovered > .is-piece {
+    filter: brightness( 125% );
+}
+/* Transient event animations (anim-*).
+   Naming convention: each .anim-X class pairs with a
+   @keyframes anim-X so animationend can remove by name. */
+
+/* Selected.
+   The piece rises for a moment. This rule comes first, so that any event is more important. */
+.anim-selected { animation: anim-selected 0.25s ease-out; }
+@keyframes anim-selected {
+    40% { transform: scale( 1.15 ); }
+}
+
+/* Move */
+.anim-move-east         { animation: anim-move-east         0.35s; }
+.anim-move-south-east   { animation: anim-move-south-east   0.35s; }
+.anim-move-south-west   { animation: anim-move-south-west   0.35s; }
+.anim-move-west         { animation: anim-move-west         0.35s; }
+.anim-move-north-west   { animation: anim-move-north-west   0.35s; }
+.anim-move-north-east   { animation: anim-move-north-east   0.35s; }
+
+@keyframes anim-move-east       { 0% { transform: translate( calc( var(--step) * -1.0 ), 0                        ); } }
+@keyframes anim-move-south-east { 0% { transform: translate( calc( var(--step) * -0.5 ), calc( var(--row) * -1 ) ); } }
+@keyframes anim-move-south-west { 0% { transform: translate( calc( var(--step) *  0.5 ), calc( var(--row) * -1 ) ); } }
+@keyframes anim-move-west       { 0% { transform: translate( calc( var(--step) *  1.0 ), 0                        ); } }
+@keyframes anim-move-north-west { 0% { transform: translate( calc( var(--step) *  0.5 ), var(--row)               ); } }
+@keyframes anim-move-north-east { 0% { transform: translate( calc( var(--step) * -0.5 ), var(--row)               ); } }
+
+/* Bump.
+   A piece lunges towards the next cell and goes back, because it could not enter it:
+   either it was denied, or it has just attacked or defended the piece in that cell. */
+.anim-bump-east        { animation: anim-bump-east        0.35s; }
+.anim-bump-south-east  { animation: anim-bump-south-east  0.35s; }
+.anim-bump-south-west  { animation: anim-bump-south-west  0.35s; }
+.anim-bump-west        { animation: anim-bump-west        0.35s; }
+.anim-bump-north-west  { animation: anim-bump-north-west  0.35s; }
+.anim-bump-north-east  { animation: anim-bump-north-east  0.35s; }
+
+@keyframes anim-bump-east       { 50% { transform: translate( calc( var(--step) *  0.25  ), 0                          ); } }
+@keyframes anim-bump-south-east { 50% { transform: translate( calc( var(--step) *  0.125 ), calc( var(--row) *  0.25 ) ); } }
+@keyframes anim-bump-south-west { 50% { transform: translate( calc( var(--step) * -0.125 ), calc( var(--row) *  0.25 ) ); } }
+@keyframes anim-bump-west       { 50% { transform: translate( calc( var(--step) * -0.25  ), 0                          ); } }
+@keyframes anim-bump-north-west { 50% { transform: translate( calc( var(--step) * -0.125 ), calc( var(--row) * -0.25 ) ); } }
+@keyframes anim-bump-north-east { 50% { transform: translate( calc( var(--step) *  0.125 ), calc( var(--row) * -0.25 ) ); } }
+
+/* Denied without a direction */
+.anim-denied { animation: anim-denied 1s; }
+@keyframes anim-denied {
+    50% { background-color: var(--color-denied); }
+}
+
+/* Contested */
+.anim-contested { animation: anim-contested 1s; }
+@keyframes anim-contested {
+    50% { background-color: var(--color-stopped); }
+}
+
+/* Discovered.
+   The floor falls into a hole that the player has never seen before. */
+.anim-discovered { animation: anim-discovered 1s ease-in; position: relative; z-index: 1; }
+@keyframes anim-discovered {
+    0%   { background-color: var(--color-discovery); transform: scale( 1.0 ); }
+    30%  { background-color: var(--color-discovery); transform: scale( 1.1 ); }
+    100% { background-color: var(--color-discovery); transform: scale( 0.0 ); }
+}
+
+/* Spotted.
+   An enemy has just come into sight.
+   JS sets --spotted-color (its faction) on the cell before adding anim-spotted. */
+.anim-spotted { animation: anim-spotted 1s; }
+@keyframes anim-spotted {
+    30% { background-color: var(--spotted-color); }
+}
+
+/* Converted.
+   JS sets --attacker-color (new faction) and --defender-color
+   (previous faction) on the element before adding anim-converted. */
+.anim-converted { animation: anim-converted 1s; }
+@keyframes anim-converted {
+    15%  { background-color: var(--attacker-color); }
+    55%  { background-color: var(--defender-color); }
+    75%  { background-color: var(--stone-color); }
+}

@@ -185,8 +185,7 @@ def compare_snapshots(py_snaps: list[dict], js_snaps: list[dict]) -> dict:
 def main():
     parser = argparse.ArgumentParser(description="Compare Python vs JS game engines")
     parser.add_argument("--scripts-dir", required=True,
-                        help="Directory containing utils.js, domain.js, "
-                             "serverSideController.js, server_cli.js")
+                        help="Directory containing server_cli.js")
     parser.add_argument("--num-games", type=int, default=5)
     parser.add_argument("--map-length", type=int, default=5)
     parser.add_argument("--max-rounds", type=int, default=50)
@@ -220,7 +219,7 @@ def main():
         print(f"  Python rounds: {len(py_snaps)}, JS rounds: {len(js_snaps)}")
         print(f"  Rounds matched: {stats['rounds_matched']}/{stats['total_rounds']}")
         if stats["all_match"]:
-            print(f"  ✓ All rounds identical")
+            print("  ✓ All rounds identical")
         else:
             print(f"  ✗ First divergence at round {stats['divergence_round']}")
             print(f"    {stats['divergence_detail']}")

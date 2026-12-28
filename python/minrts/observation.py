@@ -22,7 +22,7 @@ Ring-1 cells are rotated by `player.rotation` positions; ring-2 by `rotation*2`.
 Actions are also interpreted in the player's local frame.
 """
 
-from .engine import Game, Unit, Player, IntentOutcome
+from .engine import Game, Unit, Player
 
 
 def _get_observation_cells(unit: Unit):

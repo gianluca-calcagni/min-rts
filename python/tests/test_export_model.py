@@ -22,7 +22,7 @@ def test_exported_model_is_up_to_date(tmp_path):
     """The players of type "Trained" use the last model that has been trained."""
     script = tmp_path / "trainedModel.js"
     export_model(_MODEL, str(script))
-    with open(os.path.join(os.path.dirname(_PYTHON_FOLDER), "trainedModel.js"), encoding="utf-8") as current:
+    with open(os.path.join(os.path.dirname(_PYTHON_FOLDER), "src", "server", "trainedModel.js"), encoding="utf-8") as current:
         assert script.read_text(encoding="utf-8") == current.read()
 
 

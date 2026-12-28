@@ -18,7 +18,7 @@ produce better behaviour):
 
 Shared weights are retained by design choice — one `ActorCritic` is shared across all
 players and all units in self-play. Separate per-player networks are a future
-experiment (see "Training experiments" in ROADMAP.md).
+experiment (see "Training experiments" in docs/ROADMAP.md).
 
 Defaults tuned for the agreed training setup: map length 9, 3 players, max_rounds 200,
 pattern "Kaleido" (Snowflake placement + one randomly-chosen symmetric hole orbit;
@@ -33,7 +33,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from typing import Optional
 
 from .engine import Game, Player, Unit
 from .observation import build_unit_observation, apply_action

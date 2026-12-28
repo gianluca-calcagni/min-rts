@@ -19,8 +19,8 @@ For that reason, the game is founded upon some desiderata:
 
 Surprisingly, there are very compelling consequences when the desiderata are fulfilled thoroughly:
 - minimality enforces a 2D discrete map with finite degrees of freedom in movement
-    - an hexagonal board can visually accomodate from 3 to 6 degrees of freedom (depending on the number of "holes" you choose to include in the board)
-    - an hexagonal board can also host up to three opposing players, all equidistant from each other
+    - a hexagonal board can visually accommodate from 3 to 6 degrees of freedom (depending on the number of "holes" you choose to include in the board)
+    - a hexagonal board can also host up to three opposing players, all equidistant from each other
     - the board is finite but it does not have borders: in that way, only local positioning matters
     - homogeneity, isotropy, and achirality are enforced so that the AI models cannot exploit the coordinate system to gain hidden knowledge. Each player has its own origin and its own North. Achirality is optional: hexagonal maps are not identical to their mirror image, so it requires the parameter `mirroredViews`
         - in particular, that means that the board's coordinates are modelled as a finite normed vector space
@@ -41,25 +41,25 @@ Surprisingly, there are very compelling consequences when the desiderata are ful
 # HOW DO YOU IMPLEMENT ALL THAT?
 - the game board is composed by individual cells, and each cell has its own pair of global coordinates
 - from the point of view of each player, the starting cell has local coordinates (0,0)
-- cells are usually disposed in an hexagonal shape, but a few more shapes are available (square and rhombus)
+- cells are usually disposed in a hexagonal shape, but a few more shapes are available (square and rhombus)
 - hexagonal boards are split into six hidden sextants (similarly, square boards are split into four quadrants)
 - the shape of the board is purely visual: what really matters are the degrees-of-freedom in movement
 - the degrees-of-freedom in movement are either 3, 4, 5, or 6. In such cases, each cell will be adjacent to some holes (respectively 3, 2, 1, or 0)
-- the borders of the map are drawn with stripes parallel to each edge, but they do not represent actual borders since crossing units will be teleported on the other side
+- beyond the edges of the map there are faded copies of the cells on the other side. They do not represent actual borders, since crossing units will be teleported on the other side
 - each cell can host up to one unit, and each unit has up to one owner
 - passive units at the start of each game can be located randomly (casual), equidistributed (uniform), symmetrically (snowflake), or symmetrically with an extra randomly-placed symmetric hole pattern (kaleido, the default)
 - opposing players at the start of each game are located as distant as possible from each other
 - computer-controlled players can be passive, fugitive, solitary, retiring, defensive, aggressive, hunters, marching, or drunkards. They can also follow a trained model
 - by default, you play against two computer-controlled players: a fugitive and an aggressive. Neutral resource units are passive — they hold their starting positions and only move once captured
 - by default, the map is hexagonal with side-length = 9 and degrees-of-freedom = 6
-- each unit belongs to a faction: your own pieces are always light blue, the other competing players are red and (in three-player games) purple, and neutral pieces are silver. The server swaps the factions for each recipient, so that each client always sees its own units as light blue, without being able to tell which seat the others occupy from the faction alone
+- each unit belongs to a faction: your own pieces are always light blue, the other competing players are orange and (in three-player games) pink, and neutral pieces are black with a silver rim. The server swaps the factions for each recipient, so that each client always sees its own units as light blue, without being able to tell which seat the others occupy from the faction alone
 - click on each of your units and decide which direction it should move to at the next round
 - once a direction is chosen, the unit will keep moving in that direction for good (but you can stop it anytime).
 
 # HOW DO I INSTALL IT?
 - To install the game, just clone this repository and open the file index.html with a browser
 - only Chrome is supported at the moment
-- the page asks which server to use. Click on "Connect" to play in your own browser: the server opens in another tab, then you can go back to the tab of the game. Nothing else is needed, not even a network. Keep the tab of the server open, because closing it erases all its games
+- the page asks which server to use. Click on "Play locally" to play in your own browser: the server opens in another tab, then you can go back to the tab of the game. Nothing else is needed, not even a network. Keep the tab of the server open, because closing it erases all its games
 - by default, the game is on pause. Click on the "Play ▶" button to start the game. The button toggles to "Pause ⏸" when the game is running
 - the current round number is shown in the top bar
 - press H to manually advance by one round, even when the game is on pause
@@ -73,7 +73,7 @@ A server hosts any number of games, and its host decides all the options. All th
 
 | | Who can connect | How to start it |
 |---|---|---|
-| **A tab of your browser** (`server_cli.html`) | The other tabs of the same browser | It opens by itself when you click on "Connect" |
+| **A tab of your browser** (`server_cli.html`) | The other tabs of the same browser | It opens by itself when you click on "Play locally" |
 | **A program** (`server_cli.js`) | Any computer that can reach yours, and any other program such as the AI | `node server_cli.js`, see "Hosting a server" |
 
 ## Options
@@ -135,7 +135,7 @@ The page of the game has few parameters, because everything else is up to the se
 | `showCoords` | `?showCoords=true` | `false` | Display local cell coordinates inside each cell |
 
 # GAME RECORDING
-When the option `record` of the server is on, the server records each game in NDJSON format. The recording includes all unit positions, player origins/rotations, and all intents with outcomes — everything needed to reconstruct any player's view of the game. The file is called `minrts-<gameId>.jsonl`: the tab of the server downloads it when the game ends, while `server_cli.js` writes it in its folder round after round. A red "REC ●" indicator tells the players that the game is being recorded.
+When the option `record` of the server is on, the server records each game in NDJSON format. The recording includes all unit positions, player origins/rotations, and all intents with outcomes — everything needed to reconstruct any player's view of the game. The file is called `minrts-<gameId>.jsonl`: the tab of the server downloads it when the game ends, while `server_cli.js` writes it in its folder round after round. An orange "REC ●" indicator tells the players that the game is being recorded.
 
 When the game is over, it can be watched again straightaway: the players click on the button "Replay", while the host finds the links in the list "Recorded games" of the page, or with the command `recordings` of the terminal. A game cannot be watched while somebody is still playing it, because a recording shows everything. The tab of the server forgets its recordings when it is closed, but the downloaded files remain.
 
@@ -150,40 +150,50 @@ Open `replay.html` to watch a recorded game. It works by itself, without any ser
 The address of the page has some optional parameters: `server` and `gameId` ask a server for a recorded game, `file` is the URL of a recording on the web, and `showCoords=true` shows the coordinates of the cells.
 
 # FILE STRUCTURE
+The pages are at the top, and the code is split by who can use it: a page of the player never loads anything from `src/server/`.
 ```
-index.html                 — Entry point of the player: choice of the server, then the game
-server_cli.html            — Server in a tab of the browser: options, games, and terminal
-serverPage.js              — Code of the page above
-server_cli.js              — Server for the other computers and for the AI, to be run with Node.js
-webSocketServer.js         — WebSocket protocol for Node.js
-serverTerminal.js          — Commands of the host, for both servers
-gameSettings.js            — Options of the host, for both servers
-connection.js              — How a client and a server talk to each other
-utils.js                   — Shared utilities (Compass, map math) used by both client and server
-hexBoard.js                — Shared hex board layout (Position, Board, direction utilities)
-domain.js                  — Server-side domain model (game logic, conflict resolution)
-bots.js                    — Computer players (they see and send the same messages as any other player)
-neuralNetwork.js           — Neural networks, just enough to play with a trained model
-trainedModel.js            — Trained model of the players of type "Trained". Generated by python/minrts/export_model.py
-serverSideController.js    — Server controllers (games, seats of the players, message protocol)
-clientSideController.js    — Client-side code (rendering, input, local state)
-style.css                  — All visual styling, hex grid layout, animations
-instructions.html          — How To Play page (opened by the "How To Play" button)
-instructions.css           — Styling for instructions.html
-replay.html                — Replay viewer entry point
-replayController.js        — Replay logic (recordings, timeline, point of view of each player)
-tests.html                 — Test runner page
-tests.js                   — Automated test suite
-python/minrts/             — Python game engine + RL training (see "AI Training" section)
-python/tests/              — pytest tests (coordinates, engine, export of the model)
-python/ppo_model.pt        — Trained model, as saved by the training. trainedModel.js comes from it
-assets/                    — Screenshot of this page, gifs of the How To Play page, and font of the game with its license
-ARCHITECTURE.md            — Detailed architecture docs, message protocol, AI training architecture, decisions log
-ROADMAP.md                 — What is still to do
-DESIGN.md                  — UI/UX design reference
-CONTRIBUTING.md            — Coding conventions, testing approach, workflow
-PROJECT_INSTRUCTIONS.md    — Summary of the project for Claude
-LICENSE                    — GNU Affero General Public License v3.0
+index.html                     — Entry point of the player: choice of the server, then the game
+replay.html                    — Replay viewer: it shows the recorded games
+instructions.html              — How To Play page (opened by the "How To Play" button)
+events.html                    — Event taxonomy: everything that can happen, with its rules and its look
+server_cli.html                — Server in a tab of the browser: options, games, and terminal
+server_cli.js                  — Server for the other computers and for the AI, to be run with Node.js
+
+src/shared/                    — Code used by both client and server
+    utils.js                   — Shared utilities (Compass, map math, events, random numbers)
+    connection.js              — How a client and a server talk to each other
+src/client/                    — Code of the pages of the player
+    hexBoard.js                — Hex board layout and rendering (Position, Board, direction utilities), for the game and for the replays
+    clientSideController.js    — The game as seen by the player (rendering, input, local state)
+    replayController.js        — Replay logic (recordings, timeline, point of view of each player)
+src/server/                    — Code of the servers
+    domain.js                  — Domain model (game logic, conflict resolution)
+    serverSideController.js    — Server controllers (games, seats of the players, message protocol)
+    gameSettings.js            — Options of the host, for both servers
+    serverTerminal.js          — Commands of the host, for both servers
+    serverPage.js              — Code of server_cli.html
+    webSocketServer.js         — WebSocket protocol for Node.js
+    bots.js                    — Computer players (they see and send the same messages as any other player)
+    neuralNetwork.js           — Neural networks, just enough to play with a trained model
+    trainedModel.js            — Trained model of the players of type "Trained". Generated by python/minrts/export_model.py
+styles/
+    style.css                  — All visual styling, hex grid layout, animations
+    instructions.css           — Styling for instructions.html and events.html
+assets/                        — Font of the game with its license, and pictures: README.md (images/), How To Play (gifs/), event taxonomy (events/)
+tests/
+    tests.html                 — Test runner page: open it with a browser
+    tests.js                   — Automated test suite
+python/
+    minrts/                    — Python game engine + RL training (see "AI Training" section)
+    tests/                     — pytest tests (coordinates, engine, export of the model)
+    ppo_model.pt               — Trained model, as saved by the training. trainedModel.js comes from it
+docs/
+    ARCHITECTURE.md            — Detailed architecture docs, message protocol, AI training architecture, decisions log
+    DESIGN.md                  — UI/UX design reference
+    ROADMAP.md                 — What is still to do
+    PROJECT_INSTRUCTIONS.md    — Summary of the project for Claude
+CONTRIBUTING.md                — Coding conventions, testing approach, workflow
+LICENSE                        — GNU Affero General Public License v3.0
 ```
 
 # HOW TO PLAY
@@ -199,7 +209,7 @@ pip install torch pytest
 Node.js (v18+) is required for training against the canonical JS engine, and for connecting an AI to a server. Nothing is required for playing against the model of this repository.
 
 ## Playing against a trained AI
-Choose `Trained` in the option `players` of the server, e.g. `players=Human,Trained`. It works in the tab of the browser too, because the model is a script like the others (`trainedModel.js`). It is an early model, meant to show that everything is connected: it usually beats the players that do not fight back, and it loses against `Hunter` and `Aggressive`.
+Choose `Trained` in the option `players` of the server, e.g. `players=Human,Trained`. It works in the tab of the browser too, because the model is a script like the others (`src/server/trainedModel.js`). It is an early model, meant to show that everything is connected: it usually beats the players that do not fight back, and it loses against `Hunter` and `Aggressive`.
 
 After training a new model, export it so that the players of type `Trained` use it. This does not need PyTorch:
 ```
@@ -218,7 +228,7 @@ python -m minrts.play --model ppo_model.pt
 ```
 Finally, open http://localhost:8080 and play. This is the way to try a model without exporting it. Without `--model` the AI moves randomly, and PyTorch is not needed. Use `--server` to play on another computer, `--game` to join a specific game, `--name` to choose a name, and `--games` to play many of them. With `players=External,External` two AIs play each other.
 
-Any program can play in the same way: see "Message protocol" in ARCHITECTURE.md.
+Any program can play in the same way: see "Message protocol" in docs/ARCHITECTURE.md.
 
 ## Training against the Python engine (fast iteration)
 ```
@@ -246,7 +256,7 @@ Covers coordinate math, canonical wrapping, random numbers, conflict resolution,
 ```
 python -m minrts.compare_engines --scripts-dir /path/to/this/repo --num-games 5
 ```
-Plays the same games on both engines and compares unit positions round-by-round: they must be identical. It needs Node.js. See "Engine comparison" in ARCHITECTURE.md.
+Plays the same games on both engines and compares unit positions round-by-round: they must be identical. It needs Node.js. See "Engine comparison" in docs/ARCHITECTURE.md.
 
 ## File layout (Python side)
 | File | Purpose |
@@ -275,7 +285,7 @@ Plays the same games on both engines and compares unit positions round-by-round:
 - neutral units seen in the past are shown as pale ghosts in the fog, but they may not be there anymore. A ghost also reveals who has just captured one of your units out of sight
 
 # FUTURE WORK
-The game, the servers, the replay viewer, and the connection with the AI are complete. The current trained model is only a first attempt: its training is on hold, and it will be resumed in the future. See ROADMAP.md for what is still to do. There are no plans for a commercial version of this game.
+The game, the servers, the replay viewer, and the connection with the AI are complete. The current trained model is only a first attempt: its training is on hold, and it will be resumed in the future. See docs/ROADMAP.md for what is still to do. There are no plans for a commercial version of this game.
 
 # LICENSE
 MIN-RTS is released under the **GNU Affero General Public License v3.0** (AGPL-3.0). See the `LICENSE` file for the full text.

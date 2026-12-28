@@ -10,10 +10,10 @@ The author is Gianluca Calcagni. Claude acts as trusted advisor, software archit
 
 | Document | Content |
 |---|---|
-| README.md | The game, how to run it, options of the server, list of the files, how to train and connect an AI |
+| ../README.md | The game, how to run it, options of the server, list of the files, how to train and connect an AI |
 | ARCHITECTURE.md | Client and server, classes, messages, visibility, recordings, AI training, decisions log |
 | DESIGN.md | Colours, factions, input, pages, visual cues |
-| CONTRIBUTING.md | Values, code style, tests, workflow |
+| ../CONTRIBUTING.md | Values, code style, tests, workflow |
 | ROADMAP.md | What is still to do |
 
 ## Current state
@@ -21,11 +21,11 @@ The author is Gianluca Calcagni. Claude acts as trusted advisor, software archit
 The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. What is left has a low priority or is on hold, in particular the training: do not start any without the consent of the product owner.
 
 - **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and training programs connect to it in the same way, and exchange only messages.
-- **Client**: `index.html` never loads the engine. It keeps the standing orders, and it decides the path of the units.
+- **Client**: `index.html` never loads the engine, nor anything else from `src/server/`. It keeps the standing orders, and it decides the path of the units.
 - **Computer players**: `bots.js` sees and sends the same messages as any other player. The type `Trained` follows a trained model.
 - **Replay viewer**: `replay.html` shows the recorded games, either as a whole or from the point of view of a player.
 - **Training**: `python/minrts/` contains a port of the engine, REINFORCE and PPO, and a bridge to the JS engine.
-- **Tests**: `tests.html` (JS) and `pytest` (Python).
+- **Tests**: `tests/tests.html` (JS) and `pytest` (Python).
 
 ### Known limitations
 - **Dual-engine maintenance burden**: any rule change must happen in both `domain.js` and `python/minrts/engine.py`. The Python engine is likely to be deprecated.
@@ -38,7 +38,7 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 - Vanilla JS, zero external browser dependencies. On the Python side, only the training, its tests and `play.py --model` need something else (`torch`, `pytest`).
 - Color-blind-friendly palette (Bang Wong). The names of the colours appear only in the `:root` block of `style.css`: any other CSS rule, and any JS code, must refer to semantics (`--color-neutral`, `is-neutral`) and never to actual colours.
 - Starting cells are never holes: `Map` (and `HexMap`) turns them into normal cells.
-- The server resolves single-round commands only. The standing orders of a human player live in the client (`Order`), and `Pathfinder` plans the next steps so that friendly units never block each other (prioritized planning with a reservation table).
+- The server resolves single-round commands only. The standing orders of a human player live in the client (`Order`), and `Pathfinder` plans the next steps so that friendly units never block each other (prioritized planning with a reservation table), but they attack the same enemy together.
 - Preferences of the product owner: simple algorithms, better if they have a name and known implementations, and principled rules of the game rather than arbitrary numbers.
 - `Rule` class reserved for future composable rule experimentation (currently unused).
 - xoshiro128\*\* PRNG owned by `Game`, seeded via the option `seed` of the server. All randomness in game logic draws from it, including the emoticons. Each `Bot` has its own instance, whose seed is drawn from the one of the game. `python/minrts/prng.py` must always give the same numbers: run `compare_engines.py` after any change to the engines.
@@ -51,11 +51,12 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 
 ### CSS classes
 
-Three disjoint class families, never combined on a single responsibility:
+Four disjoint class families, never combined on a single responsibility:
 
-1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `is-visible`, `was-visited`, `is-fog-edge`, `is-border-up`/`is-border-down`.
-2. **Static direction arrow**: `arrow-north` / `arrow-north-east` / `arrow-east` / … / `arrow-north-west`. Lives on the step element. Shows a piece's intended next move.
-3. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-arrow-rotate`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.
+1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `is-visible`, `was-visited`, `is-near` (position lit by a piece of the player).
+2. **Static direction arrow**: `arrow-<dir>` (six: a piece that holds has no arrow). Lives on the step element. Shows a piece's intended next move, only if the player knows it. The board has the class `is-two-way` when the orders of all the players are shown.
+3. **Outcome of the last round**: `outcome-moved` / `outcome-captured` / `outcome-defended` / `outcome-stopped`, always together with `toward-<dir>`, and `was-<faction>` on a piece that has just changed owner. They live on the position element, set by `setOutcome`. With `is-brief` they fade after a while, because the piece shows its next order too.
+4. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-selected`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.
 
 ## How Claude should work in this project
 

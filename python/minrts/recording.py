@@ -2,17 +2,16 @@
 NDJSON recording writer for MIN-RTS.
 Produces .jsonl files compatible with replay.html.
 
-Format (from ARCHITECTURE.md Section 2):
+Format (from docs/ARCHITECTURE.md Section 2):
   Line 1: header (type, config, players, units)
   Lines 2+: round records (type, n, units, intents)
 All coordinates are global.
 """
 
 import json
-import uuid
 from typing import TextIO
 
-from .engine import Game, Round, Intent, IntentOutcome
+from .engine import Game, Round
 
 
 def write_header(game: Game, f: TextIO):

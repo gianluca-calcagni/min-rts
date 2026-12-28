@@ -7,7 +7,6 @@ import os
 import time
 import torch
 import torch.optim as optim
-from typing import Optional
 
 from .engine import Game, Player, Unit
 from .observation import build_unit_observation, apply_action

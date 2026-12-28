@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN-RTS Tests</title>
+        <script type="text/javascript" src="../src/shared/utils.js"></script>
+        <script type="text/javascript" src="../src/shared/connection.js"></script>
+        <script type="text/javascript" src="../src/server/domain.js"></script>
+        <script type="text/javascript" src="../src/server/neuralNetwork.js"></script>
+        <script type="text/javascript" src="../src/server/trainedModel.js"></script>
+        <script type="text/javascript" src="../src/server/bots.js"></script>
+        <script type="text/javascript" src="../src/client/hexBoard.js"></script>
+        <script type="text/javascript" src="../src/server/gameSettings.js"></script>
+        <script type="text/javascript" src="../src/server/serverSideController.js"></script>
+        <script type="text/javascript" src="../src/server/serverTerminal.js"></script>
+        <script type="text/javascript" src="../src/client/clientSideController.js"></script>
+        <script type="text/javascript" src="../src/client/replayController.js"></script>
+        <script type="text/javascript" src="tests.js"></script>
+        <style>
+            body { font-family: monospace; margin: 20px; background: #111; color: #eee; }
+            .pass { color: #4c4; }
+            .fail { color: #c44; font-weight: bold; }
+            .summary { font-size: 1.2em; margin-top: 20px; padding: 10px; border-top: 1px solid #555; }
+        </style>
+    </head>
+    <body>
+        <h2>MIN-RTS Domain Model Tests</h2>
+        <div id="results"></div>
+    </body>
+</html>

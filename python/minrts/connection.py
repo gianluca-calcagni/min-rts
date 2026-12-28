@@ -1,6 +1,6 @@
 """
 WebSocket client: how a Python program talks to a MIN-RTS server (server_cli.js).
-It uses the standard library only. Each message is a JSON text (see ARCHITECTURE.md).
+It uses the standard library only. Each message is a JSON text (see docs/ARCHITECTURE.md).
 """
 
 import base64

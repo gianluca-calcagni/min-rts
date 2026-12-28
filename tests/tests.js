@@ -188,6 +188,17 @@ T.test( "Map.getCanonicalCoords — hexagon wrapping", function() {
     T.assert( map.isValidCanonicalPosition( wrapped[0], wrapped[1] ), "NE wrap is valid" );
 });
 
+T.test( "Map.isValidCanonicalPosition — it agrees with the cells of the map, edges included", function() {
+    [ Map.Shape.Hexagon, Map.Shape.Rhombus, Map.Shape.Square ].forEach( function( shape ) {
+        let map = new Map( 4, shape );
+        for ( let y = -5; y <= 5; ++y ) {
+            for ( let x = -5; x <= 5; ++x ) {
+                T.assertEqual( map.isValidCanonicalPosition( x, y ), Object.hasOwn( map.cells, [x,y].toString() ), shape + " " + [x,y] );
+            }
+        }
+    } );
+} );
+
 T.test( "Map.getCanonicalCoords — hexagon wrapping is idempotent", function() {
     let map = new Map( 4, Map.Shape.Hexagon );
     // Wrapping an already-canonical point should return the same point
@@ -1407,18 +1418,27 @@ T.test( "Map — starting cells are never holes", function() {
     } );
 } );
 
-T.test( "Position — edges of the map and edge of the fog", function() {
+T.test( "Position — the floor is brighter next to the pieces of the player", function() {
     let board = new Board( { length: 5, shape: Map.Shape.Hexagon, diameter: 9, degreesOfFreedom: Map.DegreesOfFreedom.Six } );
     function getPosition( x, y ) { return new Position( board, [x,y].toString(), x, y ); }
-    T.assertEqual( getPosition(  5, -2 ).borderClass, "is-border-up", "right edge" );
-    T.assertEqual( getPosition(  2,  3 ).borderClass, "is-border-down", "top-right edge" );
-    T.assertEqual( getPosition( -2,  5 ).borderClass, null, "top edge is horizontal" );
-    T.assertEqual( getPosition(  0,  0 ).borderClass, null, "internal positions have no edge" );
-    T.assert( getPosition( 1, 0 ).isFogEdge( { "0,0": true } ), "adjacent to a visible cell" );
-    T.assert( !getPosition( 0, 0 ).isFogEdge( { "0,0": true } ), "visible itself" );
-    T.assert( !getPosition( 2, 0 ).isFogEdge( { "0,0": true } ), "too far from a visible cell" );
+    let own = { faction: Faction.Self };
+    T.assert( getPosition( 0, 0 ).isNearOwnPiece( { "0,0": own } ), "below a piece" );
+    T.assert( getPosition( 1, 0 ).isNearOwnPiece( { "0,0": own } ), "adjacent to a piece" );
+    T.assert( !getPosition( 2, 0 ).isNearOwnPiece( { "0,0": own } ), "too far from a piece" );
+    T.assert( !getPosition( 1, 0 ).isNearOwnPiece( { "0,0": { faction: Faction.FirstEnemy } } ), "the pieces of the others give no light" );
     let acrossCellId = getCanonicalCoords( 5, 0, 5, Map.Shape.Hexagon ).toString();
-    T.assert( getPosition( 4, 0 ).isFogEdge( { [acrossCellId]: true } ), "adjacent across the edge of the map" );
+    T.assert( getPosition( 4, 0 ).isNearOwnPiece( { [acrossCellId]: own } ), "adjacent across the edge of the map" );
+} );
+
+T.test( "Play — the header tells how many pieces the player has, and what has just changed", function() {
+    function getStats( change ) {
+        let play = { playerStats: { playerUnitCount: 12, totalUnitCount: 34 }, statsElement: document.createElement( "span" ) };
+        Play.prototype.renderStats.call( play, change );
+        return play.statsElement;
+    }
+    T.assertEqual( getStats( 0 ).textContent, "You own 12 of 34", "nothing has changed" );
+    T.assertEqual( getStats( 2 ).querySelector( ".is-gain" ).textContent, "+2", "some pieces were gained" );
+    T.assertEqual( getStats( -1 ).querySelector( ".is-loss" ).textContent, "−1", "some pieces were lost" );
 } );
 
 T.test( "Game — each unit has its own emoticon", function() {
@@ -1445,6 +1465,32 @@ function createPathfinderBoard( holeCells ) {
 function createTraveller( unitId, x, y, targetX, targetY ) {
     return { unitId: unitId, x: x, y: y, targetX: targetX, targetY: targetY };
 }
+
+T.test( "Play — the selection box forgets the previous click of the mouse", function() {
+    let play = new Play();
+    play.selectionBoxElement = document.createElement( "div" );
+
+    // On some systems, the order of a right-click arrives after its button has been released //
+    play.isRightClick = true;
+    Play.onMouseDownListener( { button: 0, pageX: 10, pageY: 10 }, play );
+    Play.onMouseMoveListener( { pageX: 50, pageY: 40 }, play );
+    T.assert( play.isSelectionBoxDragging, "the left button draws the box, even after a right-click" );
+    T.assertEqual( play.selectionBoxElement.style.width, "40px", "the box follows the mouse" );
+
+    // The box may have been released outside the board, where nobody listens to the click //
+    Play.onMouseDownListener( { button: 0, pageX: 20, pageY: 20 }, play );
+    T.assert( !play.isSelectionBoxDragging, "a new click does not continue the previous box" );
+    Play.onMouseDownListener( { button: 2, pageX: 20, pageY: 20 }, play );
+    Play.onMouseMoveListener( { pageX: 60, pageY: 60 }, play );
+    T.assert( !play.isSelectionBoxDragging, "the right button does not draw any box" );
+} );
+
+T.test( "Play — the keys that extend the selection work on any computer", function() {
+    [ "ctrlKey", "metaKey", "altKey", "shiftKey" ].forEach( function( key ) {
+        T.assert( isSelectionKeyPressed( { [ key ]: true } ), key + " extends the selection" );
+    } );
+    T.assert( !isSelectionKeyPressed( {} ), "without any key, the selection is replaced" );
+} );
 
 T.test( "Pathfinder — a single unit goes straight to its target", function() {
     let directions = Pathfinder.getNextDirections( [ createTraveller( "A", 0, 0, 3, 0 ) ], createPathfinderBoard() );
@@ -1486,15 +1532,34 @@ T.test( "ServerController — human units hold when they receive no command", fu
     T.assertEqual( queuedIntent.action, Intent.Action.Hold, "the server does not remember the previous step" );
 } );
 
-T.test( "Pathfinder — units that can share their next cell attack together", function() {
-    /* Both units are in line with the target, on opposite sides of the same cell */
-    let travellerA = createTraveller( "A", -2, 0, -1, 0 );
-    let travellerB = createTraveller( "B", 0, 0, -1, 0 );
-    travellerA.canShareCell = true;
-    travellerB.canShareCell = true;
-    let directions = Pathfinder.getNextDirections( [ travellerA, travellerB ], createPathfinderBoard() );
+T.test( "Pathfinder — many units attack the same hostile unit together", function() {
+    /* All the units are next to the target */
+    let travellers = [ createTraveller( "A", -2, 0, -1, 0 ), createTraveller( "B", 0, 0, -1, 0 ), createTraveller( "C", -1, 1, -1, 0 ) ];
+    let directions = Pathfinder.getNextDirections( travellers, createPathfinderBoard(), { "-1,0": true } );
     T.assertEqual( directions.A, StepDirection.East, "A attacks from the west" );
     T.assertEqual( directions.B, StepDirection.West, "B attacks from the east" );
+    T.assert( directions.C, "C attacks too" );
+    directions = Pathfinder.getNextDirections( travellers, createPathfinderBoard() );
+    T.assertEqual( Object.values( directions ).filter( function( direction ) { return direction; } ).length, 1, "only one unit goes to a cell without enemies" );
+} );
+
+T.test( "Pathfinder — a unit goes around an attacker to join it, or else it defends it", function() {
+    let board = createPathfinderBoard();
+    let farUnit = createTraveller( "B", 0, 0, 1, 1 );
+    let steps = Pathfinder.getBestSteps( farUnit, board );
+    T.assertEqual( steps.length, 2, "there are two equivalent routes" );
+    steps.forEach( function( step, index ) {
+        let attackerCell = step.cellId.split( "," ).map( Number );
+        let attacker = createTraveller( "A", attackerCell[0], attackerCell[1], 1, 1 );
+        let directions = Pathfinder.getNextDirections( [ farUnit, attacker ], board, { "1,1": true } );
+        T.assert( directions.A, "A attacks" );
+        T.assertEqual( directions.B, steps[ 1 - index ].direction, "B takes the free route" );
+    } );
+
+    /* Both units are in line with the target, so there is only one route */
+    let directions = Pathfinder.getNextDirections( [ createTraveller( "B", 0, 0, 2, 0 ), createTraveller( "A", 1, 0, 2, 0 ) ], board, { "2,0": true } );
+    T.assertEqual( directions.A, StepDirection.East, "A attacks" );
+    T.assertEqual( directions.B, StepDirection.East, "B defends A from behind" );
 } );
 
 T.test( "Events — each one has its own animation", function() {
@@ -1511,6 +1576,33 @@ T.test( "Events — each one has its own animation", function() {
     T.assertEqual( getAnimations( GameEvent.Type.Held, StepDirection.North ), "", "a unit that holds" );
 } );
 
+T.test( "Arrows — nothing is left behind when a piece has no order anymore", function() {
+    let stepElement = document.createElement( "span" );
+    setArrow( stepElement, StepDirection.East );
+    T.assertEqual( stepElement.className, "arrow-east", "the arrow" );
+    setArrow( stepElement, StepDirection.West );
+    T.assertEqual( stepElement.className, "arrow-west", "another arrow" );
+    setArrow( stepElement, null );
+    T.assertEqual( stepElement.className, "", "no arrow" );
+} );
+
+T.test( "Outcomes — each piece shows what it has just done", function() {
+    let positionElement = document.createElement( "label" );
+    positionElement.className = "is-internal";
+    function getSigns( eventType, direction, previousFaction, isBrief ) {
+        setOutcome( positionElement, eventType, direction, previousFaction, isBrief );
+        return positionElement.className;
+    }
+    T.assertEqual( getSigns( GameEvent.Type.Moved, StepDirection.East, null, false ), "is-internal outcome-moved toward-east", "it moved" );
+    T.assertEqual( getSigns( GameEvent.Type.Captured, StepDirection.West, null, true ), "is-internal outcome-captured toward-west is-brief", "it captured, and its next order is known" );
+    T.assertEqual( getSigns( GameEvent.Type.Defended, StepDirection.West, null, false ), "is-internal outcome-defended toward-west", "it defended" );
+    T.assertEqual( getSigns( GameEvent.Type.DeniedBlock, StepDirection.NorthEast, null, false ), "is-internal outcome-stopped toward-north-east", "it was denied" );
+    T.assertEqual( getSigns( GameEvent.Type.Held, StepDirection.East, null, false ), "is-internal outcome-stopped toward-east", "its target was invulnerable" );
+    T.assertEqual( getSigns( GameEvent.Type.Converted, StepDirection.East, Faction.Neutral, false ), "is-internal was-neutral", "it was converted: the direction is the one of its attacker" );
+    T.assertEqual( getSigns( GameEvent.Type.Held, StepDirection.North, null, true ), "is-internal", "it held on purpose" );
+    T.assertEqual( getSigns( null ), "is-internal", "there is nothing to show" );
+} );
+
 T.test( "Spotted enemies — only those that were not in sight", function() {
     let units = [
         { unitId: "own", faction: Faction.Self }, { unitId: "neutral", faction: Faction.Neutral },
@@ -1519,7 +1611,7 @@ T.test( "Spotted enemies — only those that were not in sight", function() {
     T.assertEqual( Object.keys( getSpottedUnitIds( units, { "old": true } ) ).join(), "new", "the other units are ignored" );
 } );
 
-T.test( "Play — only marching pieces attack the same target together", function() {
+T.test( "Play — the pieces attack the same target together, but they do not crowd a friend", function() {
     function getNextDirections( targetIsFriendly, createOrder ) {
         let play = new Play();
         play.board = createPathfinderBoard();
@@ -1535,7 +1627,8 @@ T.test( "Play — only marching pieces attack the same target together", functio
         return [ west.nextDirection, east.nextDirection ].filter( function( direction ) { return direction; } );
     }
     T.assertEqual( getNextDirections( false, function( direction ) { return Order.createMarch( direction ); } ).length, 2, "two marching pieces attack together" );
-    T.assertEqual( getNextDirections( false, function( direction ) { return Order.createMove( 0, 0, "T" ); } ).length, 1, "only one chasing piece attacks" );
+    T.assertEqual( getNextDirections( false, function( direction ) { return Order.createMove( 0, 0, "T" ); } ).length, 2, "two chasing pieces attack together" );
+    T.assertEqual( getNextDirections( true, function( direction ) { return Order.createMove( 0, 0, "T" ); } ).length, 1, "only one piece defends a friend" );
     T.assertEqual( getNextDirections( true, function( direction ) { return Order.createMarch( direction ); } ).length, 1, "marching pieces do not crowd a friendly piece" );
 } );
 
@@ -1583,6 +1676,13 @@ T.test( "PlayerMemory — orders and ghosts are loaded as they were saved", func
     unknownMemory.load();
     T.assertEqual( Object.keys( unknownMemory.orders ).length, 0, "an unknown game has no orders" );
     window.sessionStorage.removeItem( PlayerMemory.KEY_PREFIX + memory.gameId );
+} );
+
+T.test( "Connect button — its label tells which server is going to be used", function() {
+    T.assertEqual( getConnectLabel( "" ), "Play locally", "no address" );
+    T.assertEqual( getConnectLabel( "  " ), "Play locally", "empty address" );
+    T.assertEqual( getConnectLabel( LocalConnection.ADDRESS ), "Play locally", "server of this browser" );
+    T.assertEqual( getConnectLabel( "192.168.1.5:8080" ), "Connect", "somebody else's server" );
 } );
 
 T.test( "RemoteConnection — addresses written by the player", function() {
@@ -2238,16 +2338,16 @@ T.test( "Position — it becomes a hole when the player discovers it", function(
     let board = new Board( { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six } );
     let position = new Position( board, "6,-3", 6, -3 );
     let element = document.createElement( "label" );
-    element.className = position.type + " " + position.borderClass;
+    element.className = position.type;
     position.renderType( element );
-    T.assertEqual( element.className, "is-border is-border-up", "nothing changes if there is no hole" );
+    T.assertEqual( element.className, "is-border", "nothing changes if there is no hole" );
     board.holeCells = { [ position.cellId ]: true };
     T.assertEqual( position.renderType( element ), true, "the hole has just been discovered" );
     T.assertEqual( position.renderType( element ), false, "a hole is discovered only once" );
     T.assertEqual( element.className, "is-hole", "the border becomes a hole" );
     board.holeCells = {};
     position.renderType( element );
-    T.assertEqual( element.className, "is-border is-border-up", "a replay can go back in time" );
+    T.assertEqual( element.className, "is-border", "a replay can go back in time" );
 } );
 
 T.test( "ServerController — each player may have a mirrored view, and its commands are translated accordingly", function() {

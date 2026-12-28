@@ -3,8 +3,8 @@
     <head>
         <meta charset="utf-8" />
         <title>MIN RTS — How To Play</title>
-        <link type="text/css" rel="stylesheet" href="style.css" />
-        <link type="text/css" rel="stylesheet" href="instructions.css" />
+        <link type="text/css" rel="stylesheet" href="styles/style.css" />
+        <link type="text/css" rel="stylesheet" href="styles/instructions.css" />
     </head>
     <body class="is-body instructions-body">
 
@@ -30,8 +30,8 @@
                 </p>
                 <p>
                     Piece colours tell you who owns what. Your own pieces are always <strong>light blue</strong>.
-                    Other players are <strong>red</strong> and (in three-player games) <strong>purple</strong>.
-                    <strong>Silver</strong> pieces are neutral — they hold still and act as free units to capture.
+                    Other players are <strong>orange</strong> and (in three-player games) <strong>pink</strong>.
+                    <strong>Black</strong> pieces with a silver rim are neutral — they hold still and act as free units to capture.
                     The game always shows you as blue regardless of which seat you are actually sitting in.
                 </p>
             </section>
@@ -40,20 +40,20 @@
                 <h2>Basic controls</h2>
 
                 <article class="instructions-step">
-                    <h3>1. Connect to a server</h3>
+                    <h3>1. Start a game</h3>
                     <p>
                         A game always runs on a server. To play on your own, the server is just another tab of your browser:
                     </p>
                     <ol class="instructions-nested-list">
-                        <li>Leave all the fields empty, and click on <strong>Connect</strong></li>
+                        <li>Leave all the fields empty, and click on <strong>Play locally</strong></li>
                         <li>The server opens in a new tab. Keep it open, because closing it ends its games. If nothing opens, allow the pop-ups of this page and try again</li>
                         <li>Go back to the first tab: your game is ready</li>
                     </ol>
                     <p>
-                        To play on somebody else's server, write its address in the field <strong>Server</strong> before connecting.
+                        To play on somebody else's server, write its address in the field <strong>Server</strong>: the button becomes <strong>Connect</strong>.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/connect.gif" alt="The player clicks on Connect, the server opens in a second tab, and the player goes back to the first one" loading="lazy" />
+                        <img src="assets/gifs/connect.gif" alt="The player clicks on Play locally, the server opens in a second tab, and the player goes back to the first one" loading="lazy" />
                         <figcaption>Starting a game in your own browser</figcaption>
                     </figure>
                 </article>
@@ -62,10 +62,10 @@
                     <h3>2. Select pieces</h3>
                     <p>
                         Drag a selection box over your pieces with the left mouse button, or click on one of them. Your first piece is already selected when the game starts.
-                        Selected pieces turn from light blue to dark blue.
+                        Selected pieces have a white ring around them, and they glow more than the others.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/select-pieces.gif" alt="A selection box is dragged over some pieces, which become darker. Then a single piece is clicked" loading="lazy" />
+                        <img src="assets/gifs/select-pieces.gif" alt="A selection box is dragged over all the pieces, which get a white ring. Then a single piece is clicked, and a smaller box selects the other three" loading="lazy" />
                         <figcaption>Selecting pieces with a drag box</figcaption>
                     </figure>
                 </article>
@@ -74,8 +74,8 @@
                     <h3>3. Give them a direction</h3>
                     <p>
                         Right-click anywhere on the map to set a target.
-                        A yellow arrow appears above each selected piece, pointing toward the target.
-                        The pieces will move one cell in that direction each round.
+                        A yellow arrow appears next to each selected piece, pointing toward the target.
+                        The pieces will move by one cell each round. Once there, they keep going in the same direction until you give them another order.
                     </p>
                     <figure class="instructions-gif">
                         <img src="assets/gifs/set-direction.gif" alt="A right-click on a cell makes a yellow arrow appear on each selected piece, then the pieces move there" loading="lazy" />
@@ -86,7 +86,7 @@
                 <article class="instructions-step">
                     <h3>4. Start the clock</h3>
                     <p>
-                        The game starts paused. Press the <strong>Play ▶</strong> button or the <kbd>P</kbd> key to let time flow.
+                        The game starts paused. Press the <strong>Play ▶</strong> button or the <kbd>P</kbd> key (<kbd>Space</kbd> works too) to let time flow.
                         Press it again to pause. You can change orders at any time, paused or running.
                     </p>
                 </article>
@@ -95,13 +95,34 @@
                     <h3>5. Chase and capture</h3>
                     <p>
                         Right-click an enemy or neutral piece to chase it. Your selected pieces will pursue the target each round until it's captured. If they lose sight of it, they go where it was seen the last time.
-                        The yellow arrow above each selected piece shows the direction it will step next; the target itself is not highlighted.
-                        When you move onto a non-friendly piece's cell, that piece is captured and switches to your side.
+                        The yellow arrow next to each piece shows the direction it will step next; the target itself is not highlighted.
+                        When you step onto the cell of a piece that is not yours, and it doesn't move away, that piece is captured and switches to your side.
+                    </p>
+                    <p>
+                        <strong>Attack with at least two pieces</strong>: select them all, then right-click the same target. A single enemy can stop one attacker, by attacking it back, but the other one still captures.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/capture-enemy.gif" alt="A light-blue piece follows a red one that runs away, reaches it, and turns it light blue" loading="lazy" />
+                        <img src="assets/gifs/capture-enemy.gif" alt="A light-blue piece follows an orange one that runs away, reaches it, and turns it light blue" loading="lazy" />
                         <figcaption>Capturing an enemy piece</figcaption>
                     </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>6. Read the signs</h3>
+                    <p>
+                        Yellow always means what a piece is <em>about to do</em>. You can see it for your own pieces only.
+                        After each round, fainter signs show what each piece has <em>just done</em>:
+                    </p>
+                    <ul class="instructions-nested-list">
+                        <li><strong>Trail of light</strong>: it moved, and the trail starts from where it was</li>
+                        <li><strong>Green arc</strong>: it captured the piece on that side. If the arc is dimmer, it defended a friend instead</li>
+                        <li><strong>Small grey wall</strong>: it was stopped on that side</li>
+                        <li><strong>Thin ring</strong>: it has just changed owner. The ring has the colour of the previous one, and it is dark if the piece was neutral</li>
+                    </ul>
+                    <p>
+                        The signs of your own pieces fade after about a second, to leave room for their next orders. The others stay until the next round.
+                        The page <a href="events.html">Event Taxonomy</a> shows everything that can happen, one picture at a time.
+                    </p>
                 </article>
             </section>
 
@@ -114,7 +135,7 @@
                         Sometimes an enemy is chasing one of your pieces, and you have another piece nearby. You can send that second piece to move onto your hunted piece's cell.
                         When two of your pieces try to occupy the same cell, they collide — but instead of one being lost, they both stay put.
                         This blocks the enemy's capture attempt and keeps both your pieces alive.
-                        You can also target your unit with a closeby friendly unit: that acts as a defensive movement that prevents capture.
+                        So a piece that steps onto a nearby friend, on purpose, protects it from being captured.
                     </p>
                     <p>
                         This mechanic is called <em>defending</em>. To defend a piece:
@@ -138,7 +159,7 @@
                         Defending is especially powerful in walls and defensive formations, where your pieces are clustered together and can quickly support each other.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/hold-defend.gif" alt="A red piece attacks a light-blue one many times, but a second light-blue piece defends it" loading="lazy" />
+                        <img src="assets/gifs/hold-defend.gif" alt="An orange piece attacks a light-blue one many times, but a second light-blue piece defends it" loading="lazy" />
                         <figcaption>A friendly piece defending another piece from enemy capture</figcaption>
                     </figure>
                 </article>
@@ -167,7 +188,7 @@
                         Meanwhile, that region is all yours. Keep some spare pieces behind the walls, to defend whichever piece is under attack.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/wall-partition.gif" alt="Two vertical walls of light-blue pieces cross the map. One marches away from the other and captures two neutral pieces, while the red pieces are confined outside" loading="lazy" />
+                        <img src="assets/gifs/wall-partition.gif" alt="Two vertical walls of light-blue pieces cross the map. One marches away from the other and captures two neutral pieces, while the orange pieces are confined outside" loading="lazy" />
                         <figcaption>Two closed walls dividing the map into two regions</figcaption>
                     </figure>
                 </article>
@@ -198,7 +219,7 @@
                         To defend against a pincer: recognize it early, punch through one of the walls before the pincer closes, and move your forces to the other side of it. A single gap is enough to escape. Timing is critical — the longer you wait, the harder it becomes.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/pincer-walls.gif" alt="Two vertical walls of light-blue pieces march towards each other, and capture all the red pieces between them" loading="lazy" />
+                        <img src="assets/gifs/pincer-walls.gif" alt="Two vertical walls of light-blue pieces march towards each other, and capture all the orange pieces between them" loading="lazy" />
                         <figcaption>Two walls advancing from opposite sides to crush a trapped opponent</figcaption>
                     </figure>
                 </article>
@@ -230,7 +251,7 @@
                         Betrayal is not a bug — it's the entire point of coalition play.
                     </p>
                     <figure class="instructions-gif">
-                        <img src="assets/gifs/coalition-play.gif" alt="A light-blue wall and a red wall trap the purple pieces between them, then the light-blue wall captures the red one" loading="lazy" />
+                        <img src="assets/gifs/coalition-play.gif" alt="A light-blue wall and an orange wall trap the pink pieces between them, then the light-blue wall captures the orange one" loading="lazy" />
                         <figcaption>Two players boxing in a third, before turning on each other</figcaption>
                     </figure>
                 </article>
@@ -244,13 +265,13 @@
                         <strong>Right-click a friendly piece</strong> instead of a cell: your selected pieces will follow it, even as it moves.
                     </li>
                     <li>
-                        <strong>Your pieces never block each other</strong>: when many of them need the same cell, the one closest to its target goes first. The others take another route if it is just as short, otherwise they wait and show no arrow.
+                        <strong>Your pieces never block each other</strong>: when many of them need the same free cell, the one closest to its target goes first. The others take another route if it is just as short, otherwise they wait and show no arrow.
                     </li>
                     <li>
-                        <strong>Attack with two pieces</strong>: steer both of them onto the same enemy with the arrow keys. If one of them gets attacked, the other can still capture. If the target moves away, though, your pieces collide on the empty cell and lose that round.
+                        <strong>Your pieces attack together</strong>: all those next to the same enemy step onto it at once, while a piece right behind an attacker defends it. If the target moves away, though, the attackers collide on the empty cell and lose that round. To catch a piece that keeps running, cut it off from another side.
                     </li>
                     <li>
-                        <strong>Hold <kbd>Ctrl</kbd> and click</strong> a piece to add or remove it from the current selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects every piece you own. <kbd>Esc</kbd>, or a click on an empty cell, clears the selection.
+                        <strong>Hold <kbd>Ctrl</kbd> and click</strong> a piece to add or remove it from the current selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects every piece you own. On a Mac, use <kbd>Cmd</kbd> instead. <kbd>Esc</kbd>, or a click on an empty cell, clears the selection.
                     </li>
                     <li>
                         <strong><kbd>↑</kbd> or <kbd>↓</kbd></strong> puts every selected piece on <em>hold</em> (no arrow, stays put).
@@ -259,7 +280,7 @@
                         <strong><kbd>←</kbd> or <kbd>→</kbd></strong> rotates the direction of every selected piece. If all selected pieces are currently on hold, the arrow keys set them all marching in one uniform direction (north-west for <kbd>←</kbd>, north-east for <kbd>→</kbd>).
                     </li>
                     <li>
-                        <strong><kbd>H</kbd></strong> manually advances time by one round — useful while paused.
+                        <strong><kbd>H</kbd></strong> plays one round only — useful while paused.
                     </li>
                     <li>
                         <strong>Refresh the page</strong> whenever you like: the game resumes where you left it, on pause, as long as the server is running. The <strong>New game</strong> button starts again on the same server, and the back button of the browser returns to the previous game.

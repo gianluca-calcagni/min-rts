@@ -1,5 +1,5 @@
 /* ==============================================================
-   MIN RTS — Instructions page styles.
+   MIN RTS — Styles of the pages to read (instructions.html, events.html).
    Extends style.css (which sets the --color variables and .is-body background).
    ============================================================== */
 
@@ -166,6 +166,40 @@ code {
     font-size: 14px;
 }
 
-.instructions-table a {
+.instructions-main a {
     color: var(--color-link);
+}
+
+/* Events: a picture on the left, its description on the right */
+.events-item {
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    gap: 20px;
+    align-items: start;
+    margin: 0 0 28px 0;
+}
+.events-item p {
+    margin: 0 0 8px 0;
+    font-size: 15px;
+}
+.events-pictures img {
+    display: block;
+    max-width: 100%;
+    border-radius: 6px;
+}
+.events-classes code {
+    white-space: nowrap;
+}
+.events-table img {
+    display: block;
+    margin-left: -8px;   /* the pictures have a small margin of their own */
+    height: 28px;
+}
+.events-table br {
+    display: none;
+}
+@media ( max-width: 700px ) {
+    .events-item {
+        grid-template-columns: 1fr;
+    }
 }

@@ -109,11 +109,11 @@ class PlayerMemory { // What the player has in mind about one game. The browser 
 
 class Pathfinder { // Moves many units towards their targets without letting them block each other //
     /* REMARK: this is known as "prioritized planning with a reservation table", the technique behind Cooperative A* (Silver, 2005).
-    Here it looks one step ahead only, and it does not consider the units of the other players.
-    As an exception, a traveller with "canShareCell" does not need any reservation, so that many units can attack the same target together */
+    Here it looks one step ahead only, and it does not predict what the units of the other players will do.
+    As an exception, the cell of a hostile unit does not need any reservation: many units can attack it together, so that it takes more than one enemy to stop them */
 
     // FUNCTIONS //
-    static getNextDirections( travellers, board ) { // Gets the map from the ID of each travelling unit to the direction of its next step, or null if it must hold. A traveller is { unitId, x, y, targetX, targetY, canShareCell } //
+    static getNextDirections( travellers, board, hostileCells = {} ) { // Gets the map from the ID of each travelling unit to the direction of its next step, or null if it must hold. A traveller is { unitId, x, y, targetX, targetY }, and the hostile cells are a set: cellId → true //
         console.assert( travellers && board, "Null argument found on function", travellers, board );
         // The units closer to their target choose first //
         let unitIdToDistance = {};
@@ -126,10 +126,17 @@ class Pathfinder { // Moves many units towards their targets without letting the
 
         // Each unit reserves its favourite cell among those still available, otherwise it holds //
         let reservedCellIds = {};
+        let attackerCellIds = {}; // cells of the units that are about to attack. They are likely to stay there
         let unitIdToDirection = {};
         sortedTravellers.forEach( function( traveller ) {
-            let step = Pathfinder.getBestSteps( traveller, board ).find( function( step ) { return traveller.canShareCell || !reservedCellIds[ step.cellId ]; } );
-            if ( step && !traveller.canShareCell ) reservedCellIds[ step.cellId ] = true;
+            let steps = Pathfinder.getBestSteps( traveller, board ).filter( function( step ) { return !reservedCellIds[ step.cellId ]; } );
+            /* If there is a choice, go around the attackers and join them. Otherwise push them from behind, which defends them */
+            let step = steps.find( function( step ) { return !attackerCellIds[ step.cellId ]; } ) || steps[ 0 ];
+            if ( step && hostileCells[ step.cellId ] ) {
+                attackerCellIds[ getCanonicalCoords( traveller.x, traveller.y, board.length, board.shape ).toString() ] = true;
+            } else if ( step ) {
+                reservedCellIds[ step.cellId ] = true;
+            }
             unitIdToDirection[ traveller.unitId ] = step ? step.direction : null;
         } );
         return unitIdToDirection;
@@ -294,7 +301,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     handleServerMessage( message ) { // Handles any message from the server //
         console.assert( message, "Null argument found on method", this, message );
         if ( message.type === "Reminder" ) { /* it is not an answer */
-            this.timeElement.innerText = this.getTimeLabel() + " · the others are waiting for you" + ( message.maxWait ? " (" + message.maxWait + " min at most)" : "" );
+            this.renderTime( " · the others are waiting for you" + ( message.maxWait ? " (" + message.maxWait + " min at most)" : "" ) );
             return;
         }
         clearTimeout( this.answerTimer );
@@ -304,10 +311,10 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                 this.handleGameInit( message );
                 break;
             case "RoundResult":
-                this.handleRoundResult( message, true );
+                this.handleRoundResult( message );
                 break;
             case "Waiting":
-                this.timeElement.innerText = this.getTimeLabel() + " · waiting for the other players";
+                this.renderTime( " · waiting for the other players" );
                 break;
             case "GameOver":
                 this.handleGameOver( message );
@@ -331,7 +338,6 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         if ( this.isGameOverForPlayer ) return; // the final banner is more important
         this.recElement.innerHTML = "";
         this.statsElement.innerText = reason;
-        this.statsElement.classList.remove( "is-gain", "is-loss" );
         this.statsElement.classList.add( "is-disconnected" );
     }
 
@@ -363,15 +369,15 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         // Render the screen //
         this.selectFirstPiece();
         this.firstRender();
-        this.statsElement.innerText = this.getStatsLabel();
-        this.timeElement.innerText = this.getTimeLabel();
+        this.renderStats( 0 );
+        this.renderTime();
 
         // The server sends this message again when the host changes the cheats //
         if ( this.onGameInit ) this.onGameInit( message );
         this.onGameInit = null;
     }
 
-    handleRoundResult( message, isNewRound ) { // Handles the result of a round //
+    handleRoundResult( message ) { // Handles the result of a round //
         console.assert( message, "Null argument found on method", this, message );
         let previousUnitCount = this.playerStats.playerUnitCount;
         let previousPieces = this.pieces;
@@ -404,10 +410,8 @@ class Play { // The game as seen by the player: it shows the board, it collects 
 
         // Rerender the screen //
         this.rerender( true );
-        this.statsElement.innerText = this.getStatsLabel();
-        this.statsElement.classList.toggle( "is-gain", this.playerStats.playerUnitCount > previousUnitCount );
-        this.statsElement.classList.toggle( "is-loss", this.playerStats.playerUnitCount < previousUnitCount );
-        this.timeElement.innerText = this.getTimeLabel();
+        this.renderStats( this.playerStats.playerUnitCount - previousUnitCount );
+        this.renderTime();
     }
 
     handleGameOver( message ) { // Stops the game, and replaces the stats with the final banner //
@@ -422,9 +426,8 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         let labels = { "Victory": "You won", "Defeat": "You were converted", "Resignation": "You resigned" };
         let isVictory = ( message.result === "Victory" );
         this.statsElement.innerText = labels[ message.result ] + " · round " + message.finalStats.roundsPlayed;
-        this.timeElement.innerText = this.getTimeLabel();
+        this.renderTime();
         this.resignButtonElement.disabled = true;
-        this.statsElement.classList.remove( "is-gain", "is-loss" );
         this.statsElement.classList.add( isVictory ? "is-victory" : "is-defeat" );
     }
 
@@ -496,7 +499,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
 
                 // Check if the click has a special modifier or not //
                 if ( position ) {
-                    let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
+                    let isSpecialKey = isSelectionKeyPressed( event );
                     let piece = play.piecesByCell[ position.cellId ];
                     if ( !piece && !isSpecialKey ) {
                         // There is nothing in this cell //
@@ -557,6 +560,10 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     static onMouseDownListener( event, play ) { // The listener for mouse-down events: the selection box starts here //
         play.selectionBoxX = event.pageX;
         play.selectionBoxY = event.pageY;
+
+        // Forget the previous click: its last events may have arrived in another order, or outside the board //
+        play.isRightClick = ( event.button === 2 );
+        play.isSelectionBoxDragging = false;
     }
     static onMouseMoveListener( event, play ) { // The listener for mouse-move events: the selection box follows the mouse //
         if ( !play.isRightClick && play.selectionBoxX !== null ) {
@@ -584,7 +591,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     static onMouseUpListener( event, play ) { // The listener for mouse-up events: the pieces inside the selection box are selected //
         if ( !play.isRightClick && play.isSelectionBoxDragging ) {
             // Check if some friendly pieces have been selected or deselected //
-            let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
+            let isSpecialKey = isSelectionKeyPressed( event );
             let selectedPieces = isSpecialKey ? play.selectedPieces : {}; // without a special key, the new selection replaces the previous one
             let selectionRectangle = play.selectionBoxElement.getBoundingClientRect();
             let elements = document.getElementsByClassName( "is-piece is-friendly" );
@@ -664,6 +671,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         // Put the board and the selection box on the screen //
         this.selectionBoxElement = document.createElement( "div" );
         this.selectionBoxElement.classList.add( "is-selection-box" );
+        this.boardElement.classList.toggle( "is-two-way", !!this.cheats.ShowIntents ); // the orders of all the players are shown
         this.boardElement.replaceChildren( this.selectionBoxElement, createBoardElement( rows, this.showCoords ) );
 
         this.rerender( true );
@@ -683,10 +691,11 @@ class Play { // The game as seen by the player: it shows the board, it collects 
             // Update the cell, and clear it if there is nothing inside //
             if ( isNewRound ) {
                 let isDiscovered = position.renderType( positionElement );
+                setOutcome( positionElement, null );
                 if ( isDiscovered ) playAnimation( cellElement, "anim-discovered" );
                 let piece = this.piecesByCell[ position.cellId ];
                 if ( !piece || unitElement.classList.contains( "is-ghost" ) ) {
-                    unitElement.textContent = "";
+                    unitElement.removeAttribute( "data-label" );
                     unitElement.removeAttribute( "data-unit-id" );
                     unitElement.className = "";
                     stepElement.className = "";
@@ -700,7 +709,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                 } else {
                     if ( cellElement.classList.contains("is-visible") ) cellElement.classList.remove( "is-visible" );
                 }
-                positionElement.classList.toggle( "is-fog-edge", !isVisible && position.isFogEdge( this.visibleCells ) );
+                positionElement.classList.toggle( "is-near", position.isNearOwnPiece( this.piecesByCell ) );
             }
 
             if ( isVisible && (position.type === Position.Type.Internal || position.type === Position.Type.Border) ) {
@@ -708,7 +717,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                 if ( piece ) {
                     // Show who this piece is, and whose it is //
                     if ( isNewRound ) {
-                        unitElement.textContent = piece.unitId;
+                        unitElement.dataset.label = piece.unitId;
                         unitElement.dataset.unitId = piece.unitId;
                         unitElement.classList.add( "is-piece" );
 
@@ -718,31 +727,21 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                     }
 
                     // Show if it is selected //
-                    if ( this.selectedPieces[ piece.unitId ] && piece.isFriendly ) {
-                        unitElement.classList.add( "is-selected" );
-                    } else {
-                        unitElement.classList.remove( "is-selected" );
-                    }
+                    let isSelected = !!this.selectedPieces[ piece.unitId ] && piece.isFriendly;
+                    if ( isSelected && !isNewRound && !unitElement.classList.contains( "is-selected" ) ) playAnimation( unitElement, "anim-selected" );
+                    unitElement.classList.toggle( "is-selected", isSelected );
 
-                    // Show its arrow. The player knows what its own pieces are about to do. For any other piece, the arrow shows what it has just done //
-                    let displayDir = piece.isFriendly ? piece.nextDirection : piece.currentIntentDirection;
-                    let showIntent = piece.isFriendly || this.cheats.ShowIntents;
-                    let arrowDir = null;
-                    if ( showIntent && displayDir && displayDir !== StepDirection.North ) {
-                        arrowDir = displayDir;
-                    } else if ( !showIntent ) {
-                        let event = this.eventsByUnit[ piece.unitId ];
-                        if ( event && event.direction && event.direction !== StepDirection.North ) {
-                            arrowDir = event.direction;
-                        }
-                    }
-                    setArrow( stepElement, arrowDir );
+                    // Show what it is about to do, if the player knows it //
+                    let isOrderKnown = piece.isFriendly || !!this.cheats.ShowIntents;
+                    let nextDirection = piece.isFriendly ? piece.nextDirection : piece.currentIntentDirection;
+                    setArrow( stepElement, isOrderKnown ? nextDirection : null );
 
                     // Show what has just happened to it //
                     if ( isNewRound ) {
                         if ( this.spottedUnitIds[ piece.unitId ] ) playSpottedAnimation( piece.faction, cellElement );
                         let event = this.eventsByUnit[ piece.unitId ];
                         if ( event ) {
+                            setOutcome( positionElement, event.eventType, event.direction, event.previousFaction, isOrderKnown );
                             playEventAnimation( event.eventType, event.direction, piece.faction, event.previousFaction, unitElement, stepElement );
 
                             // Highlight the contested cell, if it is empty //
@@ -759,6 +758,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                 let ghostUnitId = this.neutralGhosts[ position.cellId ];
                 if ( lostEvent ) {
                     renderGhost( lostEvent.unitId, lostEvent.unitId, lostEvent.newFaction, unitElement, stepElement );
+                    setOutcome( positionElement, lostEvent.eventType, null, lostEvent.previousFaction, false );
                     playEventAnimation( lostEvent.eventType, lostEvent.direction, lostEvent.newFaction, lostEvent.previousFaction, unitElement, stepElement );
                 } else if ( ghostUnitId ) {
                     renderGhost( ghostUnitId, ghostUnitId, Faction.Neutral, unitElement, stepElement );
@@ -860,21 +860,22 @@ class Play { // The game as seen by the player: it shows the board, it collects 
             let order = this.orders[ unitId ];
             let targetX = order.targetX;
             let targetY = order.targetY;
-            let canShareCell = false;
             if ( order.type === Order.Type.March ) {
                 /* The target of a marching piece is the next cell */
                 targetX = piece.x + directionIncrements[ order.direction ][ 0 ];
                 targetY = piece.y + directionIncrements[ order.direction ][ 1 ];
-
-                /* Many marching pieces can attack the same target together, because that is what the player asked for */
-                let targetPiece = this.piecesByCell[ getCanonicalCoords( targetX, targetY, this.board.length, this.board.shape ).toString() ];
-                canShareCell = !!targetPiece && !targetPiece.isFriendly;
             }
-            travellers.push( { unitId: unitId, x: piece.x, y: piece.y, targetX: targetX, targetY: targetY, canShareCell: canShareCell } );
+            travellers.push( { unitId: unitId, x: piece.x, y: piece.y, targetX: targetX, targetY: targetY } );
+        }
+
+        // Find the pieces that can be attacked //
+        let hostileCells = {};
+        for ( let cellId in this.piecesByCell ) {
+            if ( !this.piecesByCell[ cellId ].isFriendly ) hostileCells[ cellId ] = true;
         }
 
         // Move all of them without letting them block each other //
-        let unitIdToDirection = Pathfinder.getNextDirections( travellers, this.board );
+        let unitIdToDirection = Pathfinder.getNextDirections( travellers, this.board, hostileCells );
         for ( let unitId in this.pieces ) {
             this.pieces[ unitId ].nextDirection = unitIdToDirection[ unitId ] || null;
         }
@@ -914,13 +915,22 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     }
 
     // HEADER //
-    getStatsLabel() { // Gets the text that tells how the player is doing //
-        let stats = this.playerStats;
-        if ( !stats ) return "";
-        return "Stats: you own " + stats.playerUnitCount + " total piece(s) out of " + stats.totalUnitCount;
+    renderStats( change ) { // Shows how many pieces the player has. The argument is how many of them were gained (or lost, if negative) during the last round //
+        console.assert( Number.isInteger( change ), "Invalid argument found on method", this, change );
+        let countElement = document.createElement( "strong" );
+        countElement.textContent = this.playerStats.playerUnitCount;
+        this.statsElement.replaceChildren( "You own ", countElement, " of " + this.playerStats.totalUnitCount );
+        if ( change !== 0 ) {
+            let changeElement = document.createElement( "em" );
+            changeElement.className = change > 0 ? "is-gain" : "is-loss";
+            changeElement.textContent = ( change > 0 ? "+" : "−" ) + Math.abs( change );
+            this.statsElement.append( changeElement );
+        }
     }
-    getTimeLabel() { // Gets the text that tells the number of the round //
-        return "Round " + Math.max( 1, this.roundNumber );
+    renderTime( note ) { // Shows the number of the round, followed by an optional note //
+        let numberElement = document.createElement( "strong" );
+        numberElement.textContent = Math.max( 1, this.roundNumber );
+        this.timeElement.replaceChildren( "Round ", numberElement, note || "" );
     }
 
     // SELECTED PIECES //
@@ -974,6 +984,11 @@ class Play { // The game as seen by the player: it shows the board, it collects 
 
 let play; // the game of this page. It can be inspected from the console of the browser
 
+function isSelectionKeyPressed( event ) { // Checks if the player is holding a key that changes the selection instead of replacing it. On a Mac it is Cmd, because Ctrl and a click are the same as a right-click //
+    console.assert( event, "Null argument found on function", event );
+    return event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+}
+
 const obsoleteParameters = [ "players", "names", "length", "shape", "dof", "pattern", "unknownHoles", "mirroredViews", "speed", "cheats", "record", "seed" ]; // parameters that belong to the server
 
 function getURLWithParameters( nameToValue ) { // Gets the URL of this page with some different parameters. A null value removes the parameter //
@@ -991,7 +1006,7 @@ function contactServer( server, canOpenPage, onOpen, onFail ) { // Contacts a se
         if ( server !== LocalConnection.ADDRESS ) {
             onFail( "There is no answer from " + server );
         } else if ( !canOpenPage ) {
-            onFail( "The server is not running, so its games are gone. Connect to start it again" );
+            onFail( "The server is not running, so its games are gone. Click on \"Play locally\" to start it again" );
         } else if ( !window.open( "server_cli.html", "_blank" ) ) {
             onFail( "The browser has blocked the page of the server: please allow pop-ups, or open server_cli.html in another tab" );
         } else {
@@ -1000,6 +1015,11 @@ function contactServer( server, canOpenPage, onOpen, onFail ) { // Contacts a se
             } );
         }
     } );
+}
+
+function getConnectLabel( server ) { // Gets the label of the button that starts the game: it says what is going to happen with the server written by the player //
+    console.assert( typeof server === "string", "Invalid argument found on function", server );
+    return [ "", LocalConnection.ADDRESS ].includes( server.trim() ) ? "Play locally" : "Connect";
 }
 
 function getPlayerName() { // Gets the name chosen by the player in the past. It is null if the player has never been asked, and empty if the player does not want any //
@@ -1047,6 +1067,7 @@ window.onload = function() {
         gameIdElement.value = gameId || "";
         nameElement.value = getPlayerName() || "";
         noticeElement.innerText = notice || "";
+        connectButtonElement.value = getConnectLabel( serverElement.value );
         connectButtonElement.disabled = false;
         serverFormElement.hidden = false;
         connectButtonElement.focus();
@@ -1105,6 +1126,9 @@ window.onload = function() {
     }
 
     // Include all the listeners //
+    serverElement.addEventListener( "input", function() {
+        connectButtonElement.value = getConnectLabel( serverElement.value );
+    }, false );
     serverFormElement.addEventListener( "submit", function( event ) {
         event.preventDefault();
         let name = nameElement.value.trim();
@@ -1149,16 +1173,18 @@ window.onload = function() {
     }
 
     function onKeyDown( event ) { // The listener for the keyboard //
-        let isSpecialKey = event.ctrlKey || event.altKey || event.shiftKey;
+        let isShortcut = event.ctrlKey || event.metaKey || event.altKey; // the browser has its own shortcuts, such as Ctrl+P
+        if ( isShortcut && event.key.toLowerCase() !== "a" ) return;
         switch( event.key ) {
-            case "p": case "P":
+            case " ": case "p": case "P":
                 currentPlay.setAutomaticPlay();
                 break;
             case "h": case "H":
                 currentPlay.submitCommands();
                 break;
             case "a": case "A":
-                if ( isSpecialKey ) currentPlay.selectAllPieces();
+                if ( !isSelectionKeyPressed( event ) ) return;
+                currentPlay.selectAllPieces();
                 break;
             case "Escape":
                 currentPlay.unselectAllPieces();
@@ -1172,6 +1198,9 @@ window.onload = function() {
             case "ArrowRight":
                 currentPlay.rotateCommandsCW();
                 break;
+            default:
+                return;
         }
+        event.preventDefault(); // otherwise the browser would also scroll the page, or select its text
     }
 }

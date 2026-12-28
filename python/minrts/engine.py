@@ -9,9 +9,9 @@ from typing import Optional
 
 from .coords import (
     MapShape, MapDegreesOfFreedom, Sextant,
-    get_sextant, get_turns_number, rotate_by_multiple_sextants,
+    get_sextant, get_turns_number,
     is_hole, is_valid_canonical_position, get_canonical_coords,
-    global_to_local, rotate_direction, get_snowflake_symmetry_coords,
+    get_snowflake_symmetry_coords,
 )
 from .prng import SeededRandom
 
@@ -533,7 +533,6 @@ class Round:
             current = start_id
             while True:
                 if current in visited:
-                    is_loop = (current == visited[0])
                     break
                 visited.append(current)
                 visited_intents.append(unit_id_to_intent.get(current))

@@ -61,7 +61,6 @@ class Position { // Represents a position, internal or external, of some board /
     isHoleCell; // true if (and only if) the cell is known to be a hole
     value; // label of this position to show to the player
     type;  // type of this position
-    borderClass = null;   // CSS class for the stripes of a border position, parallel to its edge. Null if this is not a border, or if the edge is horizontal
     adjacentCellIds = []; // IDs of the adjacent cells, across the edges of the map too
 
     // STATIC PROPERTIES //
@@ -106,31 +105,20 @@ class Position { // Represents a position, internal or external, of some board /
             board.isExternal(x,y) ? Position.Type.External :
             board.isInternal(x,y) ? Position.Type.Internal :
             Position.Type.Xen;
-
-        // Find the edge of the map this border belongs to. The horizontal edges are already recognised by the stylesheet //
-        this.borderClass = null;
-        if ( this.type === Position.Type.Border && board.shape !== MapShape.Square ) {
-            if ( Math.abs(x) === board.length ) {
-                this.borderClass = "is-border-up";
-            } else if ( Math.abs(y) !== board.length && Math.abs(x+y) === board.length ) {
-                this.borderClass = "is-border-down";
-            }
-        }
     }
     renderType( positionElement ) { // Shows this position as a hole if the player has just discovered it (or the opposite, when a replay goes back in time). Returns true if it has just become a hole //
         console.assert( positionElement, "Null argument found on method", this, positionElement );
         let isHoleCell = ( this.board.holeCells[ this.cellId ] === true );
         if ( isHoleCell === this.isHoleCell ) return false;
-        positionElement.classList.remove( this.type, "is-border-up", "is-border-down" );
+        positionElement.classList.remove( this.type );
         this.updateType();
         positionElement.classList.add( this.type );
-        if ( this.borderClass ) positionElement.classList.add( this.borderClass );
         return this.type === Position.Type.Hole;
     }
-    isFogEdge( visibleCells ) { // Checks if this position is covered by the fog and it is adjacent to a visible cell. The argument is a set of cell IDs //
-        console.assert( visibleCells, "Null argument found on method", this, visibleCells );
-        return this.type === Position.Type.Internal && !visibleCells[ this.cellId ] && this.adjacentCellIds.some( function( cellId ) {
-            return visibleCells[ cellId ];
+    isNearOwnPiece( piecesByCell ) { // Checks if there is a piece of the player here, or in an adjacent cell. The argument is a map: cell ID → piece //
+        console.assert( piecesByCell, "Null argument found on method", this, piecesByCell );
+        return [ this.cellId, ...this.adjacentCellIds ].some( function( cellId ) {
+            return piecesByCell[ cellId ] && piecesByCell[ cellId ].faction === Faction.Self;
         } );
     }
 }
@@ -260,7 +248,6 @@ function createBoardElement( rows, areCoordsShown ) { // Creates the element of 
             let positionElement = document.createElement( "label" );
             positionElement.setAttribute( "for", position.id );
             positionElement.classList.add( position.type );
-            if ( position.borderClass ) positionElement.classList.add( position.borderClass );
 
             // Create its children //
             let stepElement = document.createElement( "span" );
@@ -297,13 +284,42 @@ function arrowClassFor( direction ) { // Gets the CSS class of the arrow towards
     return "arrow-" + direction;
 }
 
-function setArrow( stepElement, direction ) { // Shows the arrow of a unit towards some direction, or no arrow at all if the unit holds. Any previous arrow is replaced //
+function setArrow( stepElement, direction ) { // Shows what a unit is about to do, i.e. the arrow towards some direction, or no arrow at all if the unit holds or if its order is not known. Any previous arrow is replaced //
     console.assert( stepElement, "Null argument found on function", stepElement );
     let arrowClass = arrowClassFor( direction );
     orderedDirections.map( arrowClassFor ).forEach( function( otherArrowClass ) {
         if ( otherArrowClass !== arrowClass ) stepElement.classList.remove( otherArrowClass );
     } );
-    if ( arrowClass && !stepElement.classList.contains( arrowClass ) ) stepElement.classList.add( arrowClass, "anim-arrow-rotate" );
+    if ( arrowClass && !stepElement.classList.contains( arrowClass ) ) stepElement.classList.add( arrowClass );
+}
+
+function outcomeClassFor( eventType, direction ) { // Gets the CSS class of the sign that tells how the last intent of a unit ended (e.g. "outcome-moved"), or null if there is nothing to tell //
+    if ( !direction || direction === StepDirection.North ) return null; // the unit held on purpose
+    switch ( eventType ) {
+        case GameEvent.Type.Moved:
+            return "outcome-moved";
+        case GameEvent.Type.Captured:
+            return "outcome-captured";
+        case GameEvent.Type.Defended:
+            return "outcome-defended";
+        case GameEvent.Type.Converted:
+            return null; /* its direction is the one of the attacker, which has its own sign */
+        default: /* Denied for any reason, or held by an invulnerable target */
+            return "outcome-stopped";
+    }
+}
+
+function setOutcome( positionElement, eventType, direction, previousFaction, isBrief ) { // Shows what a unit has just done, and who was its owner if it has just been converted. Any previous sign is removed. Without an event type, there is nothing to show //
+    console.assert( positionElement, "Null argument found on function", positionElement );
+    /* The signs of the units that show their next order too are brief, because there is no room for both */
+    let previousClasses = [ ...positionElement.classList ].filter( function( name ) { return /^(outcome|toward|was)-/.test( name ); } );
+    positionElement.classList.remove( "is-brief", ...previousClasses );
+    let outcomeClass = eventType ? outcomeClassFor( eventType, direction ) : null;
+    let isConverted = ( eventType === GameEvent.Type.Converted && previousFaction );
+    if ( !outcomeClass && !isConverted ) return;
+    if ( outcomeClass ) positionElement.classList.add( outcomeClass, "toward-" + direction );
+    if ( isConverted ) positionElement.classList.add( "was-" + previousFaction );
+    if ( isBrief ) playAnimation( positionElement, "is-brief" );
 }
 
 function playContestedAnimation( cellId ) { // Highlights an empty cell that some unit was not allowed to enter //
@@ -372,7 +388,7 @@ function getUpdatedGhosts( ghosts, visibleCells, units ) { // Remembers where th
 function renderGhost( unitId, label, faction, unitElement, stepElement ) { // Shows the ghost of a unit in a cell that is not visible //
     console.assert( unitId && label && faction && unitElement && stepElement, "Null argument found on function", unitId, label, faction, unitElement, stepElement );
     unitElement.className = "is-piece is-ghost";
-    unitElement.textContent = label;
+    unitElement.dataset.label = label;
     unitElement.dataset.unitId = unitId;
     setFactionClass( unitElement, faction );
     stepElement.className = "";

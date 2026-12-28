@@ -15,12 +15,12 @@ const os = require( "os" );
 const path = require( "path" );
 const readline = require( "readline" );
 const vm = require( "vm" );
-const { ServerWebSocket } = require( "./webSocketServer.js" );
+const { ServerWebSocket } = require( "./src/server/webSocketServer.js" );
 
 // Load the same scripts as the page. They are not modules, so they share one scope, separated from the one of Node.js //
-const scriptNames = [ "utils.js", "connection.js", "domain.js", "neuralNetwork.js", "trainedModel.js", "bots.js", "gameSettings.js", "serverSideController.js", "serverTerminal.js" ];
+const scriptNames = [ "shared/utils.js", "shared/connection.js", "server/domain.js", "server/neuralNetwork.js", "server/trainedModel.js", "server/bots.js", "server/gameSettings.js", "server/serverSideController.js", "server/serverTerminal.js" ];
 const { GameSettings, GameServer, ServerTerminal, RemoteConnection, getSearch } = vm.compileFunction( scriptNames.map( function( scriptName ) {
-    return fs.readFileSync( path.join( __dirname, scriptName ), "utf8" );
+    return fs.readFileSync( path.join( __dirname, "src", scriptName ), "utf8" );
 } ).join( "\n" ) + "\nreturn { GameSettings, GameServer, ServerTerminal, RemoteConnection, getSearch };", [], { filename: "game-scripts.js" } )();
 
 // CLASSES //
@@ -106,7 +106,7 @@ function readArguments( args ) { // Splits the arguments between those about thi
 
 function handleRequest( request, response ) { // Gives the files of the game to the browsers //
     console.assert( request && response, "Null argument found on function", request, response );
-    const contentTypes = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".gif": "image/gif" };
+    const contentTypes = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".gif": "image/gif", ".png": "image/png" };
     let url;
     try {
         url = new URL( request.url, "http://localhost" );
@@ -122,8 +122,8 @@ function handleRequest( request, response ) { // Gives the files of the game to 
         return;
     }
 
-    // Only the files next to this one, the fonts and the gifs are available: not the hidden ones, and not those in the other folders //
-    let isValid = /^\/([\w-]+\.(html|css|js)|assets\/fonts\/[\w-]+\.woff2|assets\/gifs\/[\w-]+\.gif)$/.test( url.pathname ) && ( request.method === "GET" || request.method === "HEAD" );
+    // Only the pages and what they need are available: not the hidden files, and not those in the other folders //
+    let isValid = /^\/([\w-]+\.html|src\/(shared|client|server)\/[\w-]+\.js|styles\/[\w-]+\.css|assets\/(fonts|gifs|events)\/[\w-]+\.(woff2|gif|png))$/.test( url.pathname ) && ( request.method === "GET" || request.method === "HEAD" );
     fs.readFile( path.join( __dirname, isValid ? url.pathname : "" ), function( error, content ) {
         if ( !isValid || error ) {
             response.writeHead( 404, { "Content-Type": "text/plain" } ).end( "Not found" );

@@ -21,8 +21,6 @@ import time
 import torch
 import torch.optim as optim
 
-from .engine import Game, Unit, Player  # only for seed-reset counters (unused by JS bridge but harmless)
-from .observation import build_unit_observation, apply_action
 from .js_bridge import JSGameEngine
 from .train_ppo import (
     ActorCritic, TrajectoryBuffer, ppo_update,
@@ -35,7 +33,7 @@ from .train_ppo import (
 # ============================================================
 #
 # The Python observation.py reads from live Python `Unit`/`Game` objects.
-# The JS engine emits RoundResult/GameInit messages (see ARCHITECTURE.md §1);
+# The JS engine emits RoundResult/GameInit messages (see docs/ARCHITECTURE.md §1);
 # we rebuild the same 140-dim observation vector from those JSON messages.
 #
 # The code of observation.py cannot be reused, because it reads the attributes of
@@ -378,8 +376,7 @@ def train_ppo_js(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train MIN-RTS PPO via JS engine")
     parser.add_argument("--scripts-dir", required=True,
-                        help="Directory containing utils.js, domain.js, "
-                             "serverSideController.js, server_cli.js")
+                        help="Directory containing server_cli.js")
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--games-per-epoch", type=int, default=8)
     parser.add_argument("--max-rounds", type=int, default=100)

@@ -1,11 +1,9 @@
 """Tests for minrts.engine — ported from the tests of the domain model in tests.js."""
 
-import pytest
 from minrts.engine import (
-    Cell, HexMap, Unit, Intent, IntentOutcome, DenyReason, IntentAction,
-    Step, Round, Player, Game,
+    HexMap, Unit, IntentOutcome, DenyReason, Player, Game,
 )
-from minrts.coords import MapShape, MapDegreesOfFreedom, Sextant
+from minrts.coords import MapShape, MapDegreesOfFreedom
 
 
 # ============================================================
