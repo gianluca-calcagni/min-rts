@@ -18,8 +18,7 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     currentUnit; // a reference to some unit that is occupying this cell
     visitingPlayers = {}; // map from player ID to true; contains the players that had visibility over this cell (or this hole) in the past
     #adjacentCells; // list of all the adjacent cells, starting from the North direction in clockwise order
-    #visibleCells; // list of all the cells that can be seen from this cell
-    #visibleHoles; // list of all the holes that can be seen from this cell
+    #sights = []; // list: number of steps → what can be seen from this cell, as { cells, holes }
 
     // CONSTRUCTOR //
     constructor( map, id, x, y ) {
@@ -51,30 +50,35 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     removeCurrentUnit() { // Removes the unit from this cell //
         this.currentUnit = null;
     }
-    getVisibleCells() { // Gets an array containing all the cells that can be seen from this cell: they are up to two steps away, and holes block the view //
-        if ( !this.#visibleCells ) this.#lookAround();
-        return this.#visibleCells;
+    getVisibleCells( steps ) { // Gets an array containing all the cells that can be seen from this cell, itself included, within a number of steps. Holes block the view //
+        return this.#getSight( steps ).cells;
     }
-    getVisibleHoles() { // Gets an array containing all the holes that can be seen from this cell: they are up to two steps away, but not behind another hole //
-        if ( !this.#visibleHoles ) this.#lookAround();
-        return this.#visibleHoles;
+    getVisibleHoles( steps ) { // Gets an array containing all the holes that can be seen from this cell, but not behind another hole. Those next to this cell are always known //
+        return this.#getSight( steps ).holes;
     }
-    #lookAround() { // Finds all the cells and all the holes that can be seen from this cell //
+    #getSight( steps ) { // Finds what can be seen from this cell //
+        console.assert( Number.isInteger(steps) && steps >= 0, "Invalid argument found on method", this, steps );
         /* This is calculated once only, so the holes of the map must not change after the start of the game */
-        let visibleCells = new Set();
-        let visibleHoles = new Set();
-        this.getAdjacentCells().forEach( function( adjacentCell ) {
-            if ( adjacentCell.isHole ) {
-                visibleHoles.add( adjacentCell );
-            } else {
-                visibleCells.add( adjacentCell );
-                adjacentCell.getAdjacentCells().forEach( function( otherAdjacentCell ) {
-                    ( otherAdjacentCell.isHole ? visibleHoles : visibleCells ).add( otherAdjacentCell );
-                } );
+        if ( !this.#sights[ steps ] ) {
+            let cells = new Set( [ this ] ), holes = new Set();
+            let lastCells = [ this ];
+            for ( let step = 1; step <= Math.max( steps, 1 ); ++step ) {
+                let nextCells = [];
+                for ( let cell of lastCells ) {
+                    for ( let adjacentCell of cell.getAdjacentCells() ) {
+                        if ( adjacentCell.isHole ) {
+                            holes.add( adjacentCell );
+                        } else if ( step <= steps && !cells.has( adjacentCell ) ) {
+                            cells.add( adjacentCell );
+                            nextCells.push( adjacentCell );
+                        }
+                    }
+                }
+                lastCells = nextCells;
             }
-        } );
-        this.#visibleCells = [ ...visibleCells ];
-        this.#visibleHoles = [ ...visibleHoles ];
+            this.#sights[ steps ] = { cells: [ ...cells ], holes: [ ...holes ] };
+        }
+        return this.#sights[ steps ];
     }
     getAdjacentCells() { // Gets an ordered array containing all the adjacent cells, including holes. The order is clockwise and is starting from the North sextant //
         if ( !this.#adjacentCells ) {
@@ -337,6 +341,8 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     currentPlayer; // the player that is currently owning this unit
     currentCell; // the cell currently occupied by this unit
     currentIntent; // the current intent of this unit, or null if it has been processed already
+    sight; // number of steps that this unit can see
+    revealedCells = []; // list of the cells that this unit knows only because somebody there has just stopped it
 
     // CONSTRUCTOR //
     constructor( game, player, cell ) {
@@ -348,9 +354,40 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         this.currentCell = cell;
         this.currentCell.setCurrentUnit( this );
         this.id = game.getFreshRandomEmoji();
+        this.sight = game.sight.getSteps( this, null );
     }
 
     // METHODS //
+    look( round ) { // Updates what this unit can see, after a round //
+        console.assert( round, "Null argument found on method", this, round );
+        /* A unit that has just been captured forgets what it was doing */
+        let intent = round.conversions[ this.id ] ? null : round.intents[ this.id ];
+        this.sight = this.parentGame.sight.getSteps( this, intent || null );
+        this.revealedCells = intent && intent.outcome === Intent.Outcome.Denied ? this.#getRevealedCells( round, intent.step.nextCell ) : [];
+    }
+    #getRevealedCells( round, targetCell ) { // Gets the cells of whoever has stopped this unit, if they are out of its sight //
+        console.assert( round && targetCell, "Null argument found on method", this, round, targetCell );
+        /* They are at most two steps away, so with a longer sight there is nothing to add */
+        if ( this.sight >= 2 ) return [];
+
+        /* FAIRNESS: a player knows who has stopped its units, whatever the sight is. It is whoever is in the targeted cell, or whoever else wanted that cell if it is empty. If this unit
+        was attacking, it is also any other player that wanted the same target. ZERO-KNOWLEDGE: whoever was captured or was going around in a circle had no effect on this unit, so it stays unknown */
+        let thisUnit = this;
+        let blockers = round.intents[ this.id ].denyReason === Intent.DenyReason.CircularLoop ? [] : round.getIntentsTowards( targetCell ).filter( function( intent ) {
+            if ( !targetCell.currentUnit ) return true;
+            return intent.unit.currentPlayer !== thisUnit.currentPlayer && !round.conversions[ intent.unit.id ] && intent.denyReason !== Intent.DenyReason.CircularLoop;
+        } );
+        let visibleCells = this.currentCell.getVisibleCells( this.sight );
+        let cells = [ targetCell, ...blockers.map( function( intent ) { return intent.unit.currentCell; } ) ];
+        return [ ...new Set( cells ) ].filter( function( cell ) { return !cell.isHole && !visibleCells.includes( cell ); } );
+    }
+    getVisibleCells() { // Gets an array containing all the cells that this unit can see //
+        let cells = this.currentCell.getVisibleCells( this.sight );
+        return this.revealedCells.length > 0 ? [ ...cells, ...this.revealedCells ] : cells;
+    }
+    getVisibleHoles() { // Gets an array containing all the holes that this unit can see //
+        return this.currentCell.getVisibleHoles( this.sight );
+    }
     setTargetIntent( cell ) { // Sets an intent on this unit to target a cell. Any previous intent on this unit for the current round is overwritten //
         console.assert( cell, "Null argument found on method", this, cell );
         let intent = new Intent( this, cell );
@@ -422,6 +459,7 @@ class Round { // Represents one unit of time, during which all the units act at 
     roundNumber; // number of this round
     intents = {}; // map from unit ID to intent. It encloses all the intents that belong to this round
     conversions = {}; // map from unit ID to the intent of its attacker. It encloses all the units converted during this round
+    #cellIdToIntents = null; // map from cell ID to the list of the intents that target it. It is calculated only once, at the end of the round
 
     // CONSTRUCTOR //
     constructor( roundNumber ) {
@@ -430,10 +468,21 @@ class Round { // Represents one unit of time, during which all the units act at 
     }
 
     // METHODS //
+    getIntentsTowards( cell ) { // Gets the list of the intents that target a cell //
+        console.assert( cell, "Null argument found on method", this, cell );
+        if ( !this.#cellIdToIntents ) {
+            this.#cellIdToIntents = {};
+            for ( let unitId in this.intents ) {
+                let intent = this.intents[ unitId ];
+                ( this.#cellIdToIntents[ intent.step.nextCell.id ] ||= [] ).push( intent );
+            }
+        }
+        return this.#cellIdToIntents[ cell.id ] || [];
+    }
     completeRound( rules ) { // Completes this round by handling all the intents within, according to some rules //
         console.assert( rules && rules.length > 0, "Null argument found on method", this, rules );
         for ( let rule of rules ) {
-            rule.resolve( this );
+            if ( rule instanceof Rule ) rule.resolve( this );
         }
 
         // Check that nothing was left behind //
@@ -462,8 +511,9 @@ class Rule { // A rule decides the outcome of some of the intents of a round. Th
     // FUNCTIONS //
     static read( text ) { // Gets the rules written in a file such as rules.js. If they are not valid, it throws an error //
         console.assert( typeof text === "string", "Invalid argument found on function", text );
-        let rules = new Function( "Rule", "Intent", text + "\nreturn gameRules;" )( Rule, Intent );
-        if ( !Array.isArray( rules ) || rules.length === 0 || !rules.every( function( rule ) { return rule instanceof Rule; } ) ) throw new Error( "gameRules must be a list of Rule" );
+        let rules = new Function( "Rule", "Sight", "Intent", text + "\nreturn gameRules;" )( Rule, Sight, Intent );
+        if ( !Array.isArray( rules ) || !rules.some( function( rule ) { return rule instanceof Rule; } ) || !rules.every( function( rule ) { return rule instanceof Rule || rule instanceof Sight; } ) ) throw new Error( "gameRules must be a list of Rule and Sight" );
+        if ( rules.filter( function( rule ) { return rule instanceof Sight; } ).length !== 1 ) throw new Error( "gameRules must contain exactly one Sight" );
         Rule.check( rules );
         return rules;
     }
@@ -489,10 +539,28 @@ class Rule { // A rule decides the outcome of some of the intents of a round. Th
         console.assert( rules, "Null argument found on function", rules );
         /* This is the algorithm FNV-1a, with 32 bits */
         let hash = 0x811C9DC5;
-        for ( let character of rules.map( function( rule ) { return rule.name + rule.resolve; } ).join( "\n" ) ) {
+        for ( let character of rules.map( function( rule ) { return rule.name + ( rule.resolve || rule.getSteps ); } ).join( "\n" ) ) {
             hash = Math.imul( hash ^ character.codePointAt( 0 ), 0x01000193 );
         }
         return ( hash >>> 0 ).toString( 16 ).padStart( 8, "0" );
+    }
+}
+
+class Sight { // Decides how far each unit can see. It is written in rules.js, together with the rules //
+    // INSTANCE PROPERTIES //
+    name;     // name of this sight
+    getSteps; // function that receives a Unit and what it has just done, and gets the number of steps that the unit can see. The latter is an Intent, or null if the unit has just started or if it has just been captured
+
+    // CONSTRUCTOR //
+    constructor( name, getSteps ) {
+        console.assert( name && typeof getSteps === "function", "Invalid argument found on constructor", name, getSteps );
+        this.name = name;
+        this.getSteps = function( unit, intent ) {
+            let steps = getSteps( unit, intent );
+            if ( !Number.isInteger( steps ) || steps < 0 ) throw new Error( "The sight \"" + name + "\" must be a number of steps, not " + steps );
+            return steps;
+        };
+        this.getSteps.toString = function() { return getSteps.toString(); }; // see Rule.getFingerprint
     }
 }
 
@@ -627,6 +695,8 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     rotation = 0; // number of sextant rotations (0–5) for this gamer's local coordinate frame
     isMirrored = false; // true if this gamer's local coordinate frame is mirrored
     units = {}; // map from unit ID to unit. It encloses all the units that belong to this gamer
+    #maxSight = 0; // the longest sight among the units of this gamer
+    #revealedCells = new Set(); // all the cells that the units of this gamer know without seeing them
     status = Gamer.Status.Playing; // current status of this gamer
 
     // STATIC PROPERTIES //
@@ -673,6 +743,7 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     addUnit( unit ) { // Adds a unit to the gamer //
         console.assert( unit, "Null argument found on method", this, unit );
         this.units[ unit.id ] = unit;
+        this.#maxSight = Math.max( this.#maxSight, unit.sight );
     }
     removeUnit( unit ) { // Removes a unit from the gamer //
         console.assert( unit, "Null argument found on method", this, unit );
@@ -681,7 +752,7 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     getVisibleCellsMap() { // Gets a map from the ID of a cell to the cell. It encloses all the cells that are currently visible by this gamer //
         let visibleCellsMap = {};
         for ( let unitId in this.units ) {
-            this.units[ unitId ].currentCell.getVisibleCells().forEach( function( cell ) {
+            this.units[ unitId ].getVisibleCells().forEach( function( cell ) {
                 visibleCellsMap[ cell.id ] = cell;
             } );
         }
@@ -690,7 +761,7 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     getVisibleHolesMap() { // Gets a map from the ID of a cell to the cell. It encloses all the holes that are currently visible by this gamer //
         let visibleHolesMap = {};
         for ( let unitId in this.units ) {
-            this.units[ unitId ].currentCell.getVisibleHoles().forEach( function( hole ) {
+            this.units[ unitId ].getVisibleHoles().forEach( function( hole ) {
                 visibleHolesMap[ hole.id ] = hole;
             } );
         }
@@ -698,17 +769,26 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     }
     canSee( cell ) { // Checks if the given cell is currently visible by this gamer //
         console.assert( cell, "Null argument found on method", this, cell );
-        /* Visibility is mutual: if a unit can see this cell, then the unit can also be seen from this cell */
+        if ( cell.isHole ) return false;
+
+        /* Two cells within the same number of steps can see each other, so it is faster to look for the units from the cell than the opposite */
         let thisGamer = this;
-        return !cell.isHole && cell.getVisibleCells().some( function( visibleCell ) {
-            return visibleCell.currentUnit && visibleCell.currentUnit.currentPlayer === thisGamer;
+        return this.#revealedCells.has( cell ) || cell.getVisibleCells( this.#maxSight ).some( function( visibleCell ) {
+            let unit = visibleCell.currentUnit;
+            return unit && unit.currentPlayer === thisGamer && ( unit.sight === thisGamer.#maxSight || unit.getVisibleCells().includes( cell ) );
         } );
     }
-    explore() { // Marks all the cells and all the holes that are currently visible by this gamer //
+    look( round ) { // Updates what the units of this gamer can see after a round, and marks all the cells and all the holes in sight //
+        console.assert( round, "Null argument found on method", this, round );
+        this.#maxSight = 0;
+        this.#revealedCells.clear();
         for ( let unitId in this.units ) {
-            let cell = this.units[ unitId ].currentCell;
-            for ( let visibleCell of cell.getVisibleCells() ) visibleCell.visitingPlayers[ this.id ] = true;
-            for ( let visibleHole of cell.getVisibleHoles() ) visibleHole.visitingPlayers[ this.id ] = true;
+            let unit = this.units[ unitId ];
+            unit.look( round );
+            this.#maxSight = Math.max( this.#maxSight, unit.sight );
+            for ( let cell of unit.revealedCells ) this.#revealedCells.add( cell );
+            for ( let visibleCell of unit.getVisibleCells() ) visibleCell.visitingPlayers[ this.id ] = true;
+            for ( let visibleHole of unit.getVisibleHoles() ) visibleHole.visitingPlayers[ this.id ] = true;
         }
     }
     setHoldIntents() { // Puts all the units of this gamer on hold //
@@ -723,7 +803,9 @@ class Game { // Represents one game: its map, its players, and all the units //
     players = {}; // map from player ID to player
     map; // the playable map of this game
     resourcePattern; // the pattern used to fill the main passive player - aka, the resource - on the map
-    rules; // list of Rule that resolve each round. It can be replaced between two rounds
+    carvings; // number of cells that the pattern "Kaleido" turns into holes, each one together with all its symmetric cells
+    rules; // list of the Rule that resolve each round, and of the Sight of the units
+    sight; // the Sight, which is one of the rules
     #currentRound; // current round of this game. Rounds are used as the unit of measure of time
     lastRound; // the last round that was completed, together with all its intents
     status = Game.Status.Active; // status of this game
@@ -754,10 +836,11 @@ class Game { // Represents one game: its map, its players, and all the units //
     });
 
     // CONSTRUCTOR //
-    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined, rules = gameRules /* see rules.js */ ) {
+    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined, rules = gameRules /* see rules.js */, carvings = 1 ) {
         this.map = map;
         this.resourcePattern = resourcePattern;
-        this.rules = rules;
+        this.carvings = carvings;
+        this.setRules( rules );
         this.rng = new SeededRandom( seed !== undefined ? seed : Date.now() );
         this.#currentRound = new Round( this.roundCounter );
 
@@ -771,14 +854,16 @@ class Game { // Represents one game: its map, its players, and all the units //
         let resource = new Gamer( "Resource", Gamer.Type.Passive );
         Game.addNewPlayer( thisGame, resource );
 
-        // Kaleido: before placing any resource, carve out an extra symmetric hole pattern //
-        // (one randomly-chosen cell reflected through the same D6 orbit used by Snowflake) //
+        // Kaleido: before placing any resource, carve out some extra symmetric holes //
+        // (each time, one randomly-chosen cell reflected through the same D6 orbit used by Snowflake) //
         if ( this.resourcePattern === Game.Pattern.Kaleido ) {
-            Game.applyKaleidoHoles( this );
+            for ( let index = 0; index < this.carvings; ++index ) {
+                Game.applyKaleidoHoles( this );
+            }
         }
 
         // Add the resources by using some specified pattern //
-        let unitCount = 0, unit, cell, cells;
+        let unitCount = 0, maxUnitCount, unit, cell, cells;
         switch( this.resourcePattern ) {
             case Game.Pattern.Casual:
                 // Resources positioned randomly //
@@ -802,6 +887,10 @@ class Game { // Represents one game: its map, its players, and all the units //
             case Game.Pattern.Snowflake:
             case Game.Pattern.Kaleido:
                 // Resources positioned to form a snowflake (Kaleido uses the same placement — its holes were applied above) //
+                /* With many holes, there may be less room than usual. The cells beyond the hexagon at the center of the map are not part of the snowflake */
+                maxUnitCount = Math.min( this.map.defaultUnitCount, Object.values( this.map.cells ).filter( function( cell ) {
+                    return !cell.isHole && !cell.currentUnit && Math.max( Math.abs( cell.x ), Math.abs( cell.y ), Math.abs( cell.x + cell.y ) ) < map.length;
+                } ).length );
                 cell = this.map.getCell( 0, 0 );
                 if ( !cell.isHole ) {
                     unit = new Unit( this, resource, cell );
@@ -809,10 +898,10 @@ class Game { // Represents one game: its map, its players, and all the units //
                     this.units[ unit.id ] = unit;
                     ++unitCount;
                 }
-                while ( unitCount < this.map.defaultUnitCount ) {
+                while ( unitCount < maxUnitCount ) {
                     for ( let y = 0; y < this.map.length; ++y ) {
                         for ( let x = 0; x < this.map.length-y; ++x ) {
-                            if ( unitCount < this.map.defaultUnitCount && this.rng.next()*this.map.totalCells < this.map.defaultUnitCount ) {
+                            if ( unitCount < maxUnitCount && this.rng.next()*this.map.totalCells < this.map.defaultUnitCount ) {
                                 cells = this.map.getSnowflakeSymmetryCells( x, y );
                                 cells.forEach(function( cell, index ) {
                                     if ( !cell.currentUnit && !cell.isHole ) {
@@ -912,6 +1001,44 @@ class Game { // Represents one game: its map, its players, and all the units //
     }
 
     // METHODS //
+    setRules( rules ) { // Changes the rules, between two rounds //
+        console.assert( rules, "Null argument found on method", this, rules );
+        this.rules = rules;
+        this.sight = rules.find( function( rule ) { return rule instanceof Sight; } );
+    }
+    setPosition( position ) { // Replaces all the units and all the holes, before the first round. If the position is not possible, it throws an error //
+        console.assert( position && this.roundCounter === 0, "Invalid argument found on method", this, position );
+        /* The position has the same format as the first line of a recording. Without a list of holes, they stay where they are */
+        let map = this.map;
+        if ( position.players && position.players.length !== Object.keys( this.players ).length ) throw new Error( "The number of players is different" );
+        function getCell( x, y ) {
+            if ( !Number.isInteger( x ) || !Number.isInteger( y ) || !map.isValidCanonicalPosition( x, y ) ) throw new Error( "There is no cell " + x + "," + y );
+            return map.getCell( x, y );
+        }
+
+        // Clear the map //
+        for ( let unitId in this.units ) {
+            let unit = this.units[ unitId ];
+            unit.currentCell.removeCurrentUnit();
+            unit.currentPlayer.removeUnit( unit );
+        }
+        this.units = {};
+
+        // Place the holes, then the units //
+        if ( position.holeCells ) {
+            for ( let cellId in map.cells ) map.cells[ cellId ].isHole = false;
+            position.holeCells.forEach( function( coords ) { getCell( coords[ 0 ], coords[ 1 ] ).isHole = true; } );
+        }
+        position.units.forEach( function( unitRecord ) {
+            let cell = getCell( unitRecord.x, unitRecord.y );
+            let player = this.players[ unitRecord.playerId ];
+            if ( !player ) throw new Error( "There is no player " + unitRecord.playerId );
+            if ( cell.isHole || cell.currentUnit ) throw new Error( "The cell " + cell.id + " is not free" );
+            let unit = new Unit( this, player, cell );
+            player.addUnit( unit );
+            this.units[ unit.id ] = unit;
+        }, this );
+    }
     mirrorPlayers() { // Gives a mirrored view to half of the players (on average), so that nobody can take advantage of the difference between left and right //
         for ( let playerId in this.players ) {
             let player = this.players[ playerId ];
@@ -976,8 +1103,8 @@ class Game { // Represents one game: its map, its players, and all the units //
 
         // All the units hold, unless they receive some command before the next round //
         for ( let playerId in this.players ) {
+            this.players[ playerId ].look( this.lastRound );
             this.players[ playerId ].setHoldIntents();
-            this.players[ playerId ].explore();
         }
 
         // Assert clean state of the data (debug only) //

@@ -1,9 +1,11 @@
 """Tests for minrts.observation: what a unit knows must be the same on the two sides."""
 
+import os
 import zlib
 
 import pytest
 
+from minrts import REPOSITORY
 from minrts.connection import Seat
 from minrts.game_batch import GameBatch
 from minrts.observation import Observer
@@ -21,8 +23,17 @@ def _choose(observations) -> list:
     "length=4 shape=Rhombus dof=Five mirroredViews=true",
     "length=3 shape=Square",
     "length=4 cheats=NoFogOfWar",
+    "length=5 rules=watcher.js",
 ])
-def test_same_observations_as_the_training(start_server, line):
+def test_same_observations_as_the_training(start_server, tmp_path, line):
+    # A sight that depends on what each unit has just done
+    with open(os.path.join(REPOSITORY, "src", "server", "rules.js"), encoding="utf-8") as file:
+        rules = file.read()
+    assert "return 2;" in rules
+    rules_path = tmp_path / "watcher.js"
+    rules_path.write_text(rules.replace("return 2;", "return !intent ? 2 : intent.action === Intent.Action.Hold ? 3 : 1;")
+                          .replace('"Two steps", function()', '"Watcher", function( unit, intent )'), encoding="utf-8")
+    line = line.replace("watcher.js", str(rules_path))
     options = {**dict(option.split("=") for option in line.split()), "players": "External,External", "seed": 11}
     address = start_server(*(f"{name}={value}" for name, value in options.items()))
     first_seat = Seat(address)

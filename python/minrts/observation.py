@@ -6,13 +6,11 @@ this file: its observations come from the JS side, together with the games.
 See "Observation space" in docs/ARCHITECTURE.md.
 """
 
-# Cells around a unit, in local coordinates: first those next to it, then those two steps
-# away, clockwise from north-east
-_NEAR = [(0, 1), (1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1)]
+from .hex_map import DIRECTIONS, STEPS, HexMap
+
+# Cells two steps away from a unit, in local coordinates, clockwise from north-east
 _FAR = [(-1, 2), (0, 2), (1, 1), (2, 0), (2, -1), (2, -2),
         (1, -2), (0, -2), (-1, -1), (-2, 0), (-2, 1), (-2, 2)]
-
-_DIRECTIONS = ["north-east", "east", "south-east", "south-west", "west", "north-west"]
 
 
 class Observer:
@@ -20,34 +18,14 @@ class Observer:
 
     def __init__(self, game_init: dict):
         """Start from the first message of the server."""
-        self._length = game_init["mapConfig"]["length"]
-        shape = game_init["mapConfig"]["shape"]
-        self._is_hexagon = "Hexagon" in shape
-
-        # The steps that bring back to the map whoever goes beyond one of its edges
-        length, diameter = self._length, 2 * self._length - 1
-        if self._is_hexagon:
-            step = (length, length - 1) if shape == "Hexagon" else (length - 1, length)
-            self._returns = [(0, 0)]
-            for _ in range(6):
-                self._returns.append(step)
-                step = (step[0] + step[1], -step[0])    # rotate by 60 degrees
-        else:
-            self._returns = [(x, y) for x in (0, diameter, -diameter) for y in (0, diameter, -diameter)]
-
+        config = game_init["mapConfig"]
+        self._get_cell = HexMap(config["length"], config["shape"]).get_cell
         self._holes = set()
         self._add_holes(game_init["holeCells"])
         self.update(game_init["initialState"])
 
     def _add_holes(self, cell_ids: list) -> None:
         self._holes.update(tuple(map(int, cell_id.split(","))) for cell_id in cell_ids)
-
-    def _is_inside(self, x: int, y: int) -> bool:
-        return max(abs(x), abs(y), abs(x + y) if self._is_hexagon else 0) < self._length
-
-    def _get_cell(self, x: int, y: int) -> tuple:
-        """The map has no borders: whoever crosses an edge comes back from the other side."""
-        return next((x + dx, y + dy) for dx, dy in self._returns if self._is_inside(x + dx, y + dy))
 
     def update(self, state: dict) -> None:
         """Take note of the result of a round."""
@@ -60,19 +38,20 @@ class Observer:
     def observe(self, unit: dict) -> list:
         """What one of the friendly units knows: 140 numbers, either 0 or 1."""
         x, y = unit["x"], unit["y"]
-        near = [self._get_cell(x + dx, y + dy) for dx, dy in _NEAR]
+        near = [self._get_cell(x + dx, y + dy) for dx, dy in STEPS]
         far = [self._get_cell(x + dx, y + dy) for dx, dy in _FAR]
 
-        # A unit sees up to two steps away, but not through the holes
+        # The rules decide how many steps a unit sees, but never through the holes
         visible = {(x, y)}
-        for cell in near:
-            if cell not in self._holes:
-                visible.add(cell)
-                visible.update(self._get_cell(cell[0] + dx, cell[1] + dy) for dx, dy in _NEAR)
-        visible -= self._holes
+        last_cells = visible
+        for _ in range(unit["sight"]):
+            last_cells = {self._get_cell(cell[0] + dx, cell[1] + dy)
+                          for cell in last_cells for dx, dy in STEPS} - self._holes - visible
+            visible = visible | last_cells
+        visible |= {tuple(map(int, cell_id.split(","))) for cell_id in unit["revealedCells"]}
 
         enemy_targets = set()
-        for cell in visible:
+        for cell in visible.intersection([(x, y)] + near + far):
             other = self._units.get(cell)
             event = self._events.get(other["unitId"]) if other and not other["isFriendly"] else None
             if event:
@@ -97,8 +76,8 @@ class Observer:
         # Seven more numbers for the last step of the unit: either it held, or its direction
         event = self._events.get(unit["unitId"])
         last_direction = event["direction"] if event else None
-        numbers.append(last_direction not in _DIRECTIONS)
-        numbers += [direction == last_direction for direction in _DIRECTIONS]
+        numbers.append(last_direction not in DIRECTIONS)
+        numbers += [direction == last_direction for direction in DIRECTIONS]
         return [int(number) for number in numbers]
 
     def get_command(self, unit: dict, action: int) -> dict:
@@ -107,7 +86,7 @@ class Observer:
         the training: the server would look for a way around it."""
         x, y = unit["x"], unit["y"]
         if action > 0:
-            dx, dy = _NEAR[action - 1]
+            dx, dy = STEPS[action - 1]
             x, y = self._get_cell(x + dx, y + dy)
         if action == 0 or (x, y) in self._holes:
             return {"unitId": unit["unitId"], "commandType": "Hold"}

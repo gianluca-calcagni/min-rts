@@ -1,0 +1,18 @@
+question: Two units stay together, and each one can defend the other. Does it pay to attack both of them at the same time?
+plans of A: Surround, Rush
+plans of B: Guard, Hold, Flee, Trained
+rounds: 60
+
+      . . . . . . .
+     . . . . . . . .
+    . . . . . . . . .
+   . . . . . . . . . .
+  . . A . . . . . . . .
+ . . A . . . . . . . . .
+. . A . . . B B . . . . .
+ . . A . . . . . . . . .
+  . . . . . . . . . . .
+   . . . . . . . . . .
+    . . . . . . . . .
+     . . . . . . . .
+      . . . . . . .

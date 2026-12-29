@@ -31,6 +31,7 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         "length":        { kind: "Number",  defaultText: "9",       min: 3, max: 24, help: "Length of each side of the map" },
         "dof":           { kind: "Choice",  defaultText: "Six",     choices: Object.keys( MapDegreesOfFreedom ), help: "Degrees of freedom: the fewer they are, the more holes there are" },
         "pattern":       { kind: "Choice",  defaultText: "Kaleido", choices: Object.keys( Game.Pattern ), help: "Where the neutral units are" },
+        "carvings":      { kind: "Number",  defaultText: "1",       min: 1, max: 6, help: "How many times the pattern Kaleido carves some symmetric holes out of the map. The more they are, the more corridors there are" },
         "unknownHoles":  { kind: "Toggle",  defaultText: "true",    help: "The holes are unknown until somebody sees them" },
         "mirroredViews": { kind: "Toggle",  defaultText: "false",   help: "Each player has a 50% chance to see the map mirrored" },
         "seed":          { kind: "Number",  defaultText: "",        min: 0, max: 0x7FFFFFFF, help: "Start of the random numbers: the same seed always gives the same map. Empty means random" },
@@ -161,6 +162,7 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
                 degreesOfFreedom: MapDegreesOfFreedom[ this.get( "dof" ) ]
             },
             resourcePattern: this.get( "pattern" ),
+            carvings: this.getNumber( "carvings" ),
             unknownHoles: this.isOn( "unknownHoles" ),
             mirroredViews: this.isOn( "mirroredViews" ),
             seed: seed === null ? Math.floor( Math.random() * 0x7FFFFFFF ) : seed,

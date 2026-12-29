@@ -74,7 +74,7 @@
                     </div>
                     <div>
                         <h3>A unit captures the next one <code>Captured</code></h3>
-                        <p><strong>When:</strong> the unit targeted a unit of another player that stayed in its cell, and no other player targeted the same unit. The attacker does not move. If two friends attack together, only one of them gets this event, while the other is <a href="#denied-target">denied</a>.</p>
+                        <p><strong>When:</strong> the unit targeted a unit of another player that stayed in its cell, and no other player targeted the same unit. The attacker does not move. If many friends attack together, all of them get this event.</p>
                         <p><strong>What you see:</strong> the attacker bumps towards its target. A green arc appears between them.</p>
                         <p class="events-classes"><code>anim-bump-&lt;dir&gt;</code> <code>outcome-captured</code> <code>toward-&lt;dir&gt;</code></p>
                     </div>
@@ -122,7 +122,7 @@
                     </div>
                     <div>
                         <h3>A unit is denied, because the next cell stays occupied <code>DeniedBlock</code></h3>
-                        <p><strong>When:</strong> the unit targeted another unit, but nothing came out of it: two players attacked the same unit, or somebody defended it, or another attacker of the same player captured it first, or it was a friend that nobody was attacking.</p>
+                        <p><strong>When:</strong> the unit targeted another unit, but nothing came out of it: two players attacked the same unit, or somebody defended it, or it was a friend that nobody was attacking.</p>
                         <p><strong>What you see:</strong> the piece bumps, and a small grey wall appears in front of it.</p>
                         <p class="events-classes"><code>anim-bump-&lt;dir&gt;</code> <code>outcome-stopped</code> <code>toward-&lt;dir&gt;</code></p>
                     </div>

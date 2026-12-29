@@ -3,13 +3,18 @@
 // The rules of the game: how the orders given to the units at the same time are resolved. This is the only place where they are written.
 // This file must be loaded after domain.js, and it can be loaded again while the games are running (see Rule.read).
 
-/* REMARK: an intent is satisfied only when its outcome is deterministically non-ambiguous and non-conflicting with any other intent.
-In practice, that means that an intent is satisfied if (and only if) it will be granted in all the permutations of the order of execution of the intents.
+/* THE ANY-ORDER PRINCIPLE: an intent is granted only if it would be granted in any order of execution. Whatever depends on who goes first is denied.
+The principle is applied again and again: each intent that is resolved can make some others certain, until there is nothing left to resolve.
+See "The any-order principle" in docs/ARCHITECTURE.md.
 
 HOW TO EXPERIMENT: the rules are applied one after the other, in this order. Each one decides the outcome of some pending intents, by calling either intent.granted() or
 intent.deniedBy( reason ), and it goes on until there is nothing else that it can decide. At the end no intent can be left pending. The outcome must not depend on chance,
-nor on the order of the units. To try something different, copy this file, change the copy, and choose it with the option "rules" of server_cli.js */
+nor on the order of the units. The list also contains one Sight, which decides how many steps away each unit can see. To try something different, copy this file, change the copy, and choose it with the option "rules" of server_cli.js */
 const gameRules = [
+    new Sight( "Two steps", function() { // Any unit can see up to two steps away. Holes block the view //
+        return 2;
+    } ),
+
     new Rule( "Loops", function( round ) { // Finds all the intents forming a loop, and then it denies them //
         // Create some maps from unit ID to intent, from unit ID to its chased/escorted unit ID, and from unit ID to the array of all the following unit IDs //
         let unitIdToIntent = {};
@@ -106,113 +111,37 @@ const gameRules = [
         }
     } ),
 
-    new Rule( "Attacks", function( round ) { // Finds all the valid intents about capturing an enemy unit or defending a friendly one, and then it satisfies them //
-        // Set a flag that is used in a while loop to decide if more unit conversions are needed //
-        let thereAreStillUnitsWithPendingIntent = true;
-        while ( thereAreStillUnitsWithPendingIntent ) {
-            // Create a map of all the contested units and aggregate by their players and by their intents //
-            let contestedUnitIdToContestingPlayers = {};
+    new Rule( "Attacks", function( round ) { // Decides all the intents about capturing an enemy unit or defending a friendly one //
+        // Every decision can make some others possible, so repeat until there is nothing else to decide //
+        let isAnythingDecided = true;
+        while ( isAnythingDecided ) {
+            isAnythingDecided = false;
+
+            // Find who is targeted by whom //
+            let targetIdToIntents = {};
             for ( let intentId in round.intents ) {
                 let intent = round.intents[ intentId ];
-                let contestedUnit = intent.step.nextCell.currentUnit;
-                if ( intent.outcome === Intent.Outcome.Pending && intent.step.nextCell.id !== intent.unit.currentCell.id && contestedUnit ) {
-                    let contestingPlayers = contestedUnitIdToContestingPlayers[ contestedUnit.id ];
-                    if ( contestingPlayers && contestingPlayers[intent.unit.currentPlayer.id] ) {
-                        contestingPlayers[ intent.unit.currentPlayer.id ].push( intent );
-                    } else if ( contestingPlayers ) {
-                        contestingPlayers[ intent.unit.currentPlayer.id ] = [ intent ];
-                    } else {
-                        let contestingPlayers = {};
-                        contestingPlayers[ intent.unit.currentPlayer.id ] = [ intent ];
-                        contestedUnitIdToContestingPlayers[ contestedUnit.id ] = contestingPlayers;
-                    }
-                }
+                let targetUnit = intent.step.nextCell.currentUnit;
+                if ( intent.outcome === Intent.Outcome.Pending && targetUnit && targetUnit !== intent.unit ) ( targetIdToIntents[ targetUnit.id ] ||= [] ).push( intent );
             }
 
-            // Tentatively set the flag to false //
-            thereAreStillUnitsWithPendingIntent = false;
+            for ( let targetId in targetIdToIntents ) {
+                // Whoever is targeted could still be captured, and then its intent would vanish. Until that is known, nothing about its own target is certain //
+                let intents = targetIdToIntents[ targetId ];
+                if ( intents.some( function( intent ) { return targetIdToIntents[ intent.unit.id ]; } ) ) continue;
 
-            // Loop over the contested units //
-            for ( let contestedUnitId in contestedUnitIdToContestingPlayers ) {
-                let contestingPlayers = contestedUnitIdToContestingPlayers[ contestedUnitId ];
-                let contestedUnit;
-                for ( let contestingPlayerId in contestingPlayers ) {
-                    let intentsOfContestingPlayer = contestingPlayers[ contestingPlayerId ];
-                    contestedUnit = intentsOfContestingPlayer[ 0 ].step.nextCell.currentUnit;
-                    break;
-                }
-
-                // Check if the contested unit is contested by only one player or more //
-                let contestingPlayerIdsArray = Object.keys( contestingPlayers );
-                if ( contestingPlayerIdsArray.length === 1 ) {
-                    // Retrieve the ID of the contesting player and its list of intents //
-                    let contestingPlayerId = contestingPlayerIdsArray[ 0 ];
-                    let intents = contestingPlayers[ contestingPlayerId ];
-                    // Check if there is at least one contesting unit that is not contested itself //
-                    for ( let intentIndex in intents ) {
-                        let intent = intents[ intentIndex ];
-                        let contestingUnit = intent.unit;
-                        if ( !contestedUnitIdToContestingPlayers[contestingUnit.id] ) {
-                            // Check if the contesting player is friendly or enemy //
-                            if ( contestingPlayerId !== contestedUnit.currentPlayer.id ) {
-                                // In such a case, the attack was succeesful so satisfy the intent of the contestors but deny the intent of the contested unit //
-                                intent.granted();
-                            } else {
-                                // In such a case, the defense was useless and the friendly units blocked themselves so deny the intent //
-                                intent.deniedBy( Intent.DenyReason.MovementBlock );
-                            }
-
-                            // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
-                            thereAreStillUnitsWithPendingIntent = true;
-                        }
-                    }
-                } else {
-                    // Loop over the players and check if there are at least two different players with unconfliced contestors //
-                    // In order to do so, build a mapping from player ID to uncontested intents //
-                    let playerIdToUncontestedIntents = {};
-                    for ( let contestingPlayerId in contestingPlayers ) {
-                        let intents = contestingPlayers[ contestingPlayerId ];
-                        let unconflictedIntents = [];
-                        for ( let intentIndex in intents ) {
-                            let intent = intents[ intentIndex ];
-                            let contestingUnit = intent.unit;
-                            if ( !contestedUnitIdToContestingPlayers[contestingUnit.id] ) {
-                                unconflictedIntents.push( intent );
-                            }
-                        }
-
-                        // Include the array, but only if it has some elements //
-                        if ( unconflictedIntents.length > 0 ) {
-                            playerIdToUncontestedIntents[ contestingPlayerId ] = unconflictedIntents;
-                        }
-                    }
-
-                    // Check if the mapping has at least two players //
-                    let remainingPlayerIdsArray = Object.keys( playerIdToUncontestedIntents );
-                    if ( remainingPlayerIdsArray.length > 1 ) {
-                        // In such a case, the uncontested intents are not satisfiable since it is not clear to which player we can convert the contested unit to //
-                        for ( let remainingPlayerId in playerIdToUncontestedIntents ) {
-                            let uncontestedIntents = playerIdToUncontestedIntents[ remainingPlayerId ];
-                            // Check if the contesting player is friendly or enemy //
-                            if ( remainingPlayerId !== contestedUnit.currentPlayer.id ) {
-                                // In such a case, the attack was unsuccessful so deny the intents //
-                                for ( let intentIndex in uncontestedIntents ) {
-                                    let intent = uncontestedIntents[ intentIndex ];
-                                    intent.deniedBy( Intent.DenyReason.ConversionBlock );
-                                }
-                            } else {
-                                // In such a case, the defense was successful so grant the intents //
-                                for ( let intentIndex in uncontestedIntents ) {
-                                    let intent = uncontestedIntents[ intentIndex ];
-                                    intent.granted();
-                                }
-                            }
-                        }
-
-                        // Set the flag to true since we need to reapply the algorithm again for the rest of the intents //
-                        thereAreStillUnitsWithPendingIntent = true;
+                // The target can be captured only if a single player wants it. Its owner counts too, because that is a defence //
+                let owner = intents[ 0 ].step.nextCell.currentUnit.currentPlayer;
+                let isContested = intents.some( function( intent ) { return intent.unit.currentPlayer !== intents[ 0 ].unit.currentPlayer; } );
+                for ( let intent of intents ) {
+                    let isDefence = intent.unit.currentPlayer === owner;
+                    if ( isContested === isDefence ) {
+                        intent.granted(); // either a defence against somebody, or an attack without any obstacle. Many units of the same player can capture together //
+                    } else {
+                        intent.deniedBy( isDefence ? Intent.DenyReason.MovementBlock : Intent.DenyReason.ConversionBlock );
                     }
                 }
+                isAnythingDecided = true;
             }
         }
     } ),

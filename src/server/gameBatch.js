@@ -14,7 +14,7 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
     #headings;        // list: heading in local coordinates → index of the cell among the adjacent ones
     #offsetIndexes;   // list: index of an observed cell in local coordinates → its index in global coordinates
     #directionIndexes = {}; // map: direction of a step in global coordinates → its position in the observation
-    #sights = {};     // map: cellId → what can be observed from there: { cells, areVisible }
+    #sights = [];     // list: number of steps → map: cellId → what can be observed from there: { cells, areVisible }
 
     // CONSTRUCTOR //
     constructor( gamer, index, knowsAllHoles ) {
@@ -61,7 +61,8 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
     observe( unit, round, friendlyTargets, observations, start ) { // Writes what a unit knows into a list of numbers, all equal to zero, from a given position on //
         console.assert( unit && round && friendlyTargets && observations && Number.isInteger(start), "Null argument found on method", this, unit, round, friendlyTargets, observations, start );
         /* REMARK: the result must always be the same as Bot.getObservation(), which starts from the messages of the server. See tests.js */
-        let sight = this.#sights[ unit.currentCell.id ] || this.#lookFrom( unit.currentCell );
+        let sight = this.#sights[ unit.sight ]?.[ unit.currentCell.id ] || this.#lookFrom( unit.currentCell, unit.sight );
+        if ( unit.revealedCells.length > 0 ) sight = { cells: sight.cells, areVisible: sight.cells.map( function( cell, index ) { return sight.areVisible[ index ] || unit.revealedCells.includes( cell ); } ) };
         let playerId = this.gamer.id;
 
         // Find the cells targeted by the enemies that this unit can see //
@@ -92,11 +93,12 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
         let lastIntent = BatchPlayer.getIntent( round, unit.id );
         observations[ start + 7*sight.cells.length + ( lastIntent && this.#directionIndexes[ lastIntent.step.direction ] || 0 ) ] = 1;
     }
-    #lookFrom( cell ) { // Finds what can be observed from a cell: first the cell itself, then each ring in clockwise order //
-        let visibleCells = new Set( [ cell, ...cell.getVisibleCells() ] );
+    #lookFrom( cell, steps ) { // Finds what can be observed from a cell, within a number of steps: first the cell itself, then each ring in clockwise order //
+        /* What is more than two steps away has no place in the observation */
+        let visibleCells = new Set( cell.getVisibleCells( steps ) );
         let nearCells = [ ...cell.getAdjacentCells(), ...cell.getCellsWithDistance( 2 ) ];
         let cells = [ cell, ...this.#offsetIndexes.map( function( index ) { return nearCells[ index ]; } ) ];
-        return this.#sights[ cell.id ] = { cells: cells, areVisible: cells.map( function( cell ) { return visibleCells.has( cell ); } ) };
+        return ( this.#sights[ steps ] ||= {} )[ cell.id ] = { cells: cells, areVisible: cells.map( function( cell ) { return visibleCells.has( cell ); } ) };
     }
 }
 
@@ -106,6 +108,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     playersNumber; // number of External players in each game
     maxRounds;     // number of rounds after which a game is stopped
     rules;         // the rules of all the games
+    positions;     // list of the positions where the games start from. If it is empty, each game starts as usual
     #settings;     // the GameSettings of all the games
     #archive;      // where to record the games, if the settings ask for it
     #nextSeed;     // seed of the next game
@@ -130,7 +133,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     });
 
     // CONSTRUCTOR //
-    constructor( settings, gamesNumber, maxRounds, rules, archive ) {
+    constructor( settings, gamesNumber, maxRounds, rules, archive, positions = [] ) {
         console.assert( settings && gamesNumber > 0 && maxRounds > 0 && rules && archive, "Invalid argument found on constructor", settings, gamesNumber, maxRounds, rules, archive );
         this.#settings = settings;
         this.gamesNumber = gamesNumber;
@@ -138,12 +141,22 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         this.maxRounds = maxRounds;
         this.rules = rules;
         this.#archive = archive;
+        this.positions = positions;
         if ( this.playersNumber === 0 || settings.getList( "players" ).includes( Gamer.Type.Human ) ) throw new Error( "In a training, the players are either External or computer players" );
+
+        // Check all the positions straightaway, rather than in the middle of a training //
+        positions.forEach( function( position, index ) {
+            try {
+                this.#startGame( index );
+            } catch ( e ) {
+                throw new Error( "The position number " + ( index + 1 ) + " is not possible. " + e.message );
+            }
+        }, this );
 
         // Start all the games //
         this.#nextSeed = settings.getGameConfig().seed;
         this.#games = [];
-        while ( this.#games.length < gamesNumber ) this.#games.push( this.#startGame() );
+        while ( this.#games.length < gamesNumber ) this.#games.push( this.#startGame( this.#nextSeed++ ) );
         this.#outcomes = new Uint8Array( gamesNumber );
         this.#results = new Uint8Array( gamesNumber*this.playersNumber );
         this.#unitCounts = new Uint16Array( gamesNumber*this.playersNumber );
@@ -151,11 +164,22 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         this.#findActors();
     }
 
+    // FUNCTIONS //
+    static readPositions( text ) { // Gets the list of all the positions written in a file. Each line has the same format as the first line of a recording, so a recording is valid too: its rounds are ignored //
+        console.assert( typeof text === "string", "Invalid argument found on function", text );
+        let positions = text.split( "\n" ).filter( function( line ) { return line.trim() !== ""; } ).map( function( line ) { return JSON.parse( line ); } );
+        positions = positions.filter( function( position ) { return position.type === "header"; } );
+        if ( positions.length === 0 ) throw new Error( "There are no positions in the file" );
+        return positions;
+    }
+
     // METHODS //
-    #startGame() { // Starts one more game //
+    #startGame( seed ) { // Starts one more game. The same seed always gives the same game //
+        console.assert( Number.isInteger(seed), "Invalid argument found on method", this, seed );
         let gameId = generateUUID();
         let controller = new ServerController( function() {}, this.#settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
-        controller.startGame( { ...this.#settings.getGameConfig(), gameId: gameId, seed: this.#nextSeed++, rules: this.rules } );
+        let position = this.positions.length > 0 ? this.positions[ seed % this.positions.length ] : null;
+        controller.startGame( { ...this.#settings.getGameConfig(), gameId: gameId, seed: seed, rules: this.rules, position: position } );
         let unitIndexes = {};
         Object.keys( controller.game.units ).forEach( function( unitId, index ) { unitIndexes[ unitId ] = index; } );
         return {
@@ -211,7 +235,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
             this.#outcomes[ gameIndex ] = isOver ? GameBatch.Outcome.Over : game.roundsNumber >= this.maxRounds ? GameBatch.Outcome.Stopped : GameBatch.Outcome.Playing;
             if ( this.#outcomes[ gameIndex ] !== GameBatch.Outcome.Playing ) {
                 game.controller.closeRecording();
-                this.#games[ gameIndex ] = this.#startGame();
+                this.#games[ gameIndex ] = this.#startGame( this.#nextSeed++ );
             }
         }, this );
         this.#findActors();

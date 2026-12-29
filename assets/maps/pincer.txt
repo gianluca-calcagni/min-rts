@@ -1,0 +1,18 @@
+question: A lone unit is on open ground, and it is as fast as its hunters. Does it pay to close its ways out, rather than just chasing it?
+plans of A: Surround, Rush
+plans of B: Flee, Trained
+rounds: 60
+
+      . . . . . . .
+     . . . A . . . .
+    . . . . . . . . .
+   . . . . . . . . . .
+  . . . . . . . . . . .
+ . . . . . . . . . . . .
+. A . . . . B . . . . A .
+ . . . . . . . . . . . .
+  . . . . . . . . . . .
+   . . . . . . . . . .
+    . . . . . . . . .
+     . . . A . . . .
+      . . . . . . .

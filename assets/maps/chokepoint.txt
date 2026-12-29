@@ -1,0 +1,18 @@
+question: A few units are behind a gate, and their rivals are twice as many. Does it pay to hold the gate?
+plans of A: Surround, Rush, Trained
+plans of B: Guard, Rush, Flee, Trained
+rounds: 60
+
+      # # # # # # #
+     # . . . . . . #
+    # . . A A A . . #
+   # . . A A A . . . #
+  # . . . . . . . . . #
+ # . . . . . . . . . . #
+# # # # # # B # # # # # #
+ # . . . . B B . . . . #
+  # . . . . . . . . . #
+   # . . . . . . . . #
+    # . . . . . . . #
+     # . . . . . . #
+      # # # # # # #

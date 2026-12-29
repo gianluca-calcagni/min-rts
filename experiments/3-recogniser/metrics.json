@@ -1,0 +1,166 @@
+{
+  "steps": 2192,
+  "examples": 34889,
+  "maps": [
+    {
+      "options": {
+        "length": 9
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1154,
+      "board_owners_32": 0.3197,
+      "board_winner": 0.1052,
+      "board_share": 0.3883,
+      "board_winner_guessed": 0.9453,
+      "counting_owners_8": 0.15,
+      "counting_owners_32": 0.3161,
+      "counting_winner": 0.1222,
+      "counting_share": 0.4012,
+      "counting_winner_guessed": 0.936
+    },
+    {
+      "options": {
+        "length": 9,
+        "carvings": 3
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1159,
+      "board_owners_32": 0.3037,
+      "board_winner": 0.2048,
+      "board_share": 0.517,
+      "board_winner_guessed": 0.9,
+      "counting_owners_8": 0.182,
+      "counting_owners_32": 0.3983,
+      "counting_winner": 0.2121,
+      "counting_share": 0.5329,
+      "counting_winner_guessed": 0.9013
+    },
+    {
+      "options": {
+        "length": 9,
+        "carvings": 6
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1314,
+      "board_owners_32": 0.3835,
+      "board_winner": 0.1617,
+      "board_share": 0.5836,
+      "board_winner_guessed": 0.9573,
+      "counting_owners_8": 0.1923,
+      "counting_owners_32": 0.4267,
+      "counting_winner": 0.1573,
+      "counting_share": 0.6201,
+      "counting_winner_guessed": 0.96
+    },
+    {
+      "options": {
+        "length": 9,
+        "dof": "Five"
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1331,
+      "board_owners_32": 0.3463,
+      "board_winner": 0.1743,
+      "board_share": 0.5246,
+      "board_winner_guessed": 0.9373,
+      "counting_owners_8": 0.1778,
+      "counting_owners_32": 0.3755,
+      "counting_winner": 0.1838,
+      "counting_share": 0.5396,
+      "counting_winner_guessed": 0.9307
+    },
+    {
+      "options": {
+        "length": 7
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.2532,
+      "board_owners_32": 0.8825,
+      "board_winner": 0.2563,
+      "board_share": 0.4936,
+      "board_winner_guessed": 0.8286,
+      "counting_owners_8": 0.1452,
+      "counting_owners_32": 0.3043,
+      "counting_winner": 0.2082,
+      "counting_share": 0.5028,
+      "counting_winner_guessed": 0.9203
+    },
+    {
+      "options": {
+        "length": 7,
+        "carvings": 3
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1564,
+      "board_owners_32": 0.3494,
+      "board_winner": 0.3035,
+      "board_share": 0.4821,
+      "board_winner_guessed": 0.8299,
+      "counting_owners_8": 0.2113,
+      "counting_owners_32": 0.4007,
+      "counting_winner": 0.316,
+      "counting_share": 0.4857,
+      "counting_winner_guessed": 0.8431
+    },
+    {
+      "options": {
+        "length": 6,
+        "carvings": 2
+      },
+      "is_new": false,
+      "games": 10,
+      "board_owners_8": 0.1333,
+      "board_owners_32": 0.2952,
+      "board_winner": 0.278,
+      "board_share": 0.5423,
+      "board_winner_guessed": 0.9339,
+      "counting_owners_8": 0.1954,
+      "counting_owners_32": 0.356,
+      "counting_winner": 0.4273,
+      "counting_share": 0.5339,
+      "counting_winner_guessed": 0.7918
+    },
+    {
+      "options": {
+        "length": 8,
+        "carvings": 4
+      },
+      "is_new": true,
+      "games": 20,
+      "board_owners_8": 0.1457,
+      "board_owners_32": 0.4068,
+      "board_winner": 0.3231,
+      "board_share": 0.5586,
+      "board_winner_guessed": 0.8671,
+      "counting_owners_8": 0.1995,
+      "counting_owners_32": 0.4447,
+      "counting_winner": 0.3357,
+      "counting_share": 0.5793,
+      "counting_winner_guessed": 0.8644
+    },
+    {
+      "options": {
+        "length": 10,
+        "carvings": 2
+      },
+      "is_new": true,
+      "games": 20,
+      "board_owners_8": 0.1365,
+      "board_owners_32": 0.4007,
+      "board_winner": 0.3009,
+      "board_share": 0.5737,
+      "board_winner_guessed": 0.8841,
+      "counting_owners_8": 0.2011,
+      "counting_owners_32": 0.445,
+      "counting_winner": 0.3196,
+      "counting_share": 0.5798,
+      "counting_winner_guessed": 0.8441
+    }
+  ]
+}

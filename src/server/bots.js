@@ -91,7 +91,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
         console.assert( unit, "Null argument found on method", this, unit );
         let adjacentCells = this.getAdjacentCells( unit );
         let adjacentEnemies = this.getEnemies( adjacentCells );
-        let visibleEnemies = this.getEnemies( this.getVisibleCells( adjacentCells ) );
+        let visibleEnemies = this.getEnemies( this.getVisibleCells( unit ) );
         switch( this.type ) {
             case Bot.Type.Fugitive:
                 return visibleEnemies.length > 0 ? this.flee( unit, adjacentCells, visibleEnemies ) : this.march( unit, adjacentCells );
@@ -166,7 +166,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
         let observedCellIds = this.getObservedCellIds( unit );
         let visibleCellIds = {};
         visibleCellIds[ observedCellIds[ 0 ] ] = true;
-        this.getVisibleCells( this.getAdjacentCells( unit ) ).forEach( function( cell ) {
+        this.getVisibleCells( unit ).forEach( function( cell ) {
             visibleCellIds[ [cell.x,cell.y].toString() ] = true;
         } );
 
@@ -183,7 +183,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
             if ( otherUnit.unitId === unit.unitId ) lastDirection = event.direction;
             if ( otherUnit.isFriendly ) {
                 friendlyTargets[ [event.toX,event.toY].toString() ] = true;
-            } else if ( visibleCellIds[ cellId ] ) {
+            } else if ( visibleCellIds[ cellId ] && observedCellIds.includes( cellId ) ) {
                 enemyTargets[ [event.toX,event.toY].toString() ] = true;
             }
         }
@@ -246,19 +246,28 @@ class Bot { // A computer player. It decides the next step of its units accordin
         }
         return adjacentCells;
     }
-    getVisibleCells( adjacentCells ) { // Gets the cells that a unit can see, given the adjacent ones. The closest ones come first //
-        console.assert( adjacentCells, "Null argument found on method", this, adjacentCells );
+    getVisibleCells( unit ) { // Gets the cells that a unit can see, without itself. The closest ones come first //
+        console.assert( unit, "Null argument found on method", this, unit );
         /* REMARK: a bot knows what all its units see, but each unit reacts to what it sees by itself */
         let visibleCells = {};
-        adjacentCells.forEach( function( cell ) {
-            visibleCells[ [cell.x,cell.y].toString() ] = cell;
-        } );
-        for ( let i = 0; i < adjacentCells.length; ++i ) {
-            this.getAdjacentCells( adjacentCells[ i ] ).forEach( function( cell ) {
-                let cellId = [cell.x,cell.y].toString();
-                if ( !visibleCells[ cellId ] ) visibleCells[ cellId ] = cell;
-            } );
+        let ownCellId = [unit.x,unit.y].toString();
+        let lastCells = [ unit ];
+        for ( let step = 1; step <= unit.sight; ++step ) {
+            let nextCells = [];
+            for ( let lastCell of lastCells ) {
+                this.getAdjacentCells( lastCell ).forEach( function( cell ) {
+                    let cellId = [cell.x,cell.y].toString();
+                    if ( visibleCells[ cellId ] || cellId === ownCellId ) return;
+                    visibleCells[ cellId ] = cell;
+                    nextCells.push( cell );
+                } );
+            }
+            lastCells = nextCells;
         }
+        unit.revealedCells.forEach( function( cellId ) {
+            let coords = cellId.split( "," ).map( Number );
+            visibleCells[ cellId ] = { x: coords[ 0 ], y: coords[ 1 ] };
+        } );
         return Object.values( visibleCells );
     }
 }

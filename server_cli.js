@@ -16,16 +16,9 @@ const http = require( "http" );
 const os = require( "os" );
 const path = require( "path" );
 const readline = require( "readline" );
-const vm = require( "vm" );
 const { ServerWebSocket } = require( "./src/server/webSocketServer.js" );
-
-// Load the same scripts as the page. They are not modules, so they share one scope, separated from the one of Node.js //
-const scriptNames = [ "shared/utils.js", "shared/connection.js", "server/domain.js", "server/rules.js", "server/neuralNetwork.js", "server/trainedModel.js", "server/bots.js", "server/gameSettings.js", "server/serverSideController.js", "server/gameBatch.js", "server/serverTerminal.js" ];
-const { GameSettings, GameServer, GameBatch, Rule, ServerTerminal, RemoteConnection, getSearch } = vm.compileFunction( scriptNames.map( function( scriptName ) {
-    return fs.readFileSync( path.join( __dirname, "src", scriptName ), "utf8" );
-} ).join( "\n" ) + "\nreturn { GameSettings, GameServer, GameBatch, Rule, ServerTerminal, RemoteConnection, getSearch };", [], { filename: "game-scripts.js" } )();
-
-const DEFAULT_RULES = path.join( __dirname, "src", "server", "rules.js" ); // the file with the rules of the game
+const { DEFAULT_RULES, loadScripts, runSafely } = require( "./src/server/nodeScripts.js" );
+const { GameSettings, GameServer, GameBatch, Rule, ServerTerminal, RemoteConnection, getSearch } = loadScripts( [ "GameSettings", "GameServer", "GameBatch", "Rule", "ServerTerminal", "RemoteConnection", "getSearch" ] );
 
 // CLASSES //
 
@@ -96,7 +89,7 @@ class FolderArchive { // Keeps the recordings in a folder, one file for each gam
 
 function readArguments( args ) { // Splits the arguments between those about this program and those about the games //
     console.assert( args, "Null argument found on function", args );
-    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: path.join( __dirname, "recordings" ), rules: DEFAULT_RULES, training: "", maxRounds: "200" };
+    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: path.join( __dirname, "recordings" ), rules: DEFAULT_RULES, training: "", maxRounds: "200", positions: "" };
     let settingTexts = {}; // the settings are checked all together, because some of them depend on the others
     args.forEach( function( arg ) {
         let nameToText = GameSettings.parse( arg );
@@ -149,11 +142,6 @@ function getAddresses( host, port ) { // Gets the addresses to be written in a b
     return addresses;
 }
 
-function runSafely( action ) { // Runs a function that might never end, such as the check of some new rules. If it takes too long, it throws an error //
-    console.assert( action, "Null argument found on function", action );
-    vm.runInNewContext( "action()", { action: action }, { timeout: 5000 } );
-}
-
 function watchRules( fileName, server, print ) { // Changes the rules of a server as soon as their file changes, without interrupting the games //
     console.assert( fileName && server && print, "Null argument found on function", fileName, server, print );
     fs.watchFile( fileName, { interval: 500 }, function() {
@@ -202,7 +190,8 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
     console.assert = function() {}; // the checks of the arguments would take almost half of the time
 
     let rules = Rule.read( fs.readFileSync( hostConfig.rules, "utf8" ) );
-    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), rules, new FolderArchive( hostConfig.recordings ) );
+    let positions = hostConfig.positions ? GameBatch.readPositions( fs.readFileSync( hostConfig.positions, "utf8" ) ) : [];
+    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), rules, new FolderArchive( hostConfig.recordings ), positions );
     try {
         write( Buffer.from( JSON.stringify( batch.getDescription() ) + "\n" ) );
         while ( true ) {
@@ -296,6 +285,7 @@ try {
     if ( hostConfig.training ) {
         startTraining( hostConfig, settings );
     } else {
+        if ( hostConfig.positions ) throw new Error( "The option positions needs the option training" );
         startServer( hostConfig, settings );
     }
 } catch ( e ) {

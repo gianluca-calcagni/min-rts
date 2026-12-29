@@ -10,7 +10,7 @@ from minrts.connection import Seat
 from minrts.play import RandomPolicy, play_game
 
 DEFAULT_RULES = os.path.join(REPOSITORY, "src", "server", "rules.js")
-NOBODY_MOVES = """const gameRules = [ new Rule( "Nobody moves", function( round ) {
+NOBODY_MOVES = """const gameRules = [ new Sight( "Two steps", () => 2 ), new Rule( "Nobody moves", function( round ) {
     for ( let id in round.intents ) round.intents[ id ].deniedBy( Intent.DenyReason.MovementBlock );
 } ) ];"""
 

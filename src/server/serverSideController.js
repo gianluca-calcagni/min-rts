@@ -43,7 +43,8 @@ class ServerController { // Manages one game. It does not know who is connected:
         });
 
         // Create the map //
-        let mapConfig = config.mapConfig || {};
+        let position = config.position; // where the units and the holes are, or null if it is up to the seed
+        let mapConfig = position ? position.config : config.mapConfig || {};
         let map = new Map(
             mapConfig.length || 9,
             mapConfig.shape || Map.Shape.Hexagon,
@@ -51,9 +52,10 @@ class ServerController { // Manages one game. It does not know who is connected:
         );
 
         // Create the game (with optional seed for deterministic PRNG) //
-        let resourcePattern = config.resourcePattern || Game.Pattern.Kaleido;
+        let resourcePattern = position ? Game.Pattern.Empty : config.resourcePattern || Game.Pattern.Kaleido;
         let seed = config.seed;
-        this.game = new Game( gamers, map, resourcePattern, seed, config.rules );
+        this.game = new Game( gamers, map, resourcePattern, seed, config.rules, config.carvings );
+        if ( position ) this.game.setPosition( position );
         if ( config.mirroredViews ) this.game.mirrorPlayers();
         this.gameId = config.gameId || generateUUID();
         this.unknownHoles = !!config.unknownHoles;
@@ -313,7 +315,7 @@ class ServerController { // Manages one game. It does not know who is connected:
 
     setRules( rules ) { // Change the rules of this game, from the next round on //
         console.assert( rules, "Null argument found on method", this, rules );
-        this.game.rules = rules;
+        this.game.setRules( rules );
     }
 
     // RECORDING //
@@ -367,6 +369,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                 shape: game.map.shape,
                 degreesOfFreedom: game.map.degreesOfFreedom,
                 resourcePattern: game.resourcePattern,
+                carvings: game.carvings,
                 seed: this.seed,
                 unknownHoles: this.unknownHoles,
                 rules: Rule.getFingerprint( game.rules )
@@ -381,12 +384,16 @@ class ServerController { // Manages one game. It does not know who is connected:
         let units = [];
         for ( let unitId in this.game.units ) {
             let u = this.game.units[ unitId ];
-            units.push({
+            let unitRecord = {
                 id: u.id,
                 x: u.currentCell.x,
                 y: u.currentCell.y,
                 playerId: u.currentPlayer.id
-            });
+            };
+            /* Most of the units have the default sight, so only the others mention it */
+            if ( u.sight !== DEFAULT_SIGHT ) unitRecord.sight = u.sight;
+            if ( u.revealedCells.length > 0 ) unitRecord.revealedCells = u.revealedCells.map( function( cell ) { return [ cell.x, cell.y ]; } );
+            units.push( unitRecord );
         }
         return units;
     }
@@ -401,17 +408,13 @@ class ServerController { // Manages one game. It does not know who is connected:
             let intent = attackerIntent || game.lastRound.intents[ unitId ];
             if ( !intent ) continue;
 
-            intents.push({
-                unitId: unitId,
-                action: intent.action,
-                fromX: intent.currentCell.x,
-                fromY: intent.currentCell.y,
-                toX: intent.step.nextCell.x,
-                toY: intent.step.nextCell.y,
-                direction: intent.step.direction,
-                outcome: attackerIntent ? Intent.Outcome.Denied : intent.outcome,
-                denyReason: intent.denyReason
-            });
+            let intentRecord = { unitId: unitId, ...this.buildIntentRecord( intent ) };
+            if ( attackerIntent ) {
+                /* The players do not know what a converted unit was trying to do. Only whoever studies the recording does */
+                intentRecord.outcome = Intent.Outcome.Denied;
+                intentRecord.ownIntent = this.buildIntentRecord( game.lastRound.intents[ unitId ] );
+            }
+            intents.push( intentRecord );
         }
 
         let record = {
@@ -427,6 +430,20 @@ class ServerController { // Manages one game. It does not know who is connected:
             this.#recordedRules = game.rules;
         }
         return record;
+    }
+
+    buildIntentRecord( intent ) { // Build the description of an intent, in global coords //
+        console.assert( intent, "Null argument found on method", this, intent );
+        return {
+            action: intent.action,
+            fromX: intent.currentCell.x,
+            fromY: intent.currentCell.y,
+            toX: intent.step.nextCell.x,
+            toY: intent.step.nextCell.y,
+            direction: intent.step.direction,
+            outcome: intent.outcome,
+            denyReason: intent.denyReason
+        };
     }
 
     // ROUND RESULT //
@@ -491,13 +508,16 @@ class ServerController { // Manages one game. It does not know who is connected:
                     }
                 }
                 let localCoords = globalToLocal( unit.currentCell.x, unit.currentCell.y, gamer, map.length, map.shape );
+                /* How far the other units can see is a secret of their players */
+                let ownSight = isFriendly ? { sight: unit.sight, revealedCells: unit.revealedCells.map( function( cell ) { return toLocalCellId( cell.id ); } ) } : {};
                 visibleUnits.push({
                     unitId: unit.id,
                     x: localCoords[0],
                     y: localCoords[1],
                     isFriendly: isFriendly,
                     faction: swapFactionForRecipient( unit.currentPlayer.faction, gamer.faction ),
-                    currentIntentDirection: toLocalDir( intentDirection )
+                    currentIntentDirection: toLocalDir( intentDirection ),
+                    ...ownSight
                 });
             }
         }

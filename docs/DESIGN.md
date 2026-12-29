@@ -99,7 +99,7 @@ What the player needs to see, in priority order:
 
 2. **Current commands/intents** — what will happen next. Direction arrows next to the units indicate pending commands. The arrow is the player's only feedback that a command was registered. Intents must be visually distinct from the results of the last round, which have their own signs, colours and shapes.
 
-3. **Territory and fog of war** — what I can and can't see. Fog is a secondary information layer. The player should be able to glance at the board and immediately know their vision boundary. Fogged cells should be visually recessive but not invisible (the grid structure should remain visible through fog). The same applies to the ghosts in the fog: pale and still pieces, which remind the player of a neutral unit seen in the past, or reveal who has just converted a unit out of sight. See "Principled visibility" in ARCHITECTURE.md.
+3. **Territory and fog of war** — what I can and can't see. Fog is a secondary information layer. The player should be able to glance at the board and immediately know their vision boundary. Fogged cells should be visually recessive but not invisible (the grid structure should remain visible through fog). The same applies to the ghosts in the fog: pale and still pieces, which remind the player of a neutral unit seen in the past, or reveal who has just converted a unit out of sight. See "Zero-knowledge with fairness" in ARCHITECTURE.md.
 
 4. **Game state** — score, round number, play/pause status. This is peripheral information. It belongs in a stats bar, not on the board. The player should rarely need to look at it.
 

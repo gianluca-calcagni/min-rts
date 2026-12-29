@@ -56,7 +56,7 @@ def test_computer_players(node):
 
 def test_other_rules(node, tmp_path):
     rules = tmp_path / "rules.js"
-    rules.write_text("const gameRules = [ new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];")
+    rules.write_text("const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];")
     with GameBatch(1, options={**OPTIONS, "rules": rules}) as batch, GameBatch(1, options=OPTIONS) as normal_batch:
         assert batch.description["rules"] != normal_batch.description["rules"]
         for _ in range(10):
@@ -82,3 +82,19 @@ def test_mistakes(node):
         with pytest.raises(ValueError):
             batch.step([0, 7])
         assert len(batch.step([0, 0]).games) == 2
+
+
+def test_positions(node, tmp_path):
+    header = {"type": "header", "config": {"length": 5, "shape": "Hexagon", "degreesOfFreedom": "hexagonal"}, "holeCells": []}
+    attack = [{"x": 0, "y": 0, "playerId": "p1"}, {"x": 1, "y": 0, "playerId": "p2"}]
+    chase = [{"x": 0, "y": 0, "playerId": "p1"}, {"x": 3, "y": 0, "playerId": "p2"}, {"x": 0, "y": 3, "playerId": "p2"}]
+    file = tmp_path / "positions.jsonl"
+    file.write_text("\n".join(json.dumps({**header, "units": units}) for units in (attack, chase)))
+    with GameBatch(2, options={**OPTIONS, "seed": 0, "positions": file}) as batch:
+        assert batch.state.players.tolist() == [0, 1, 0, 1, 1]
+        state = batch.step([2, 0, 0, 0, 0])  # the first unit attacks the one at its east
+        assert state.outcomes.tolist() == [OVER, PLAYING]
+        assert state.unit_counts.tolist() == [[2, 0], [1, 2]]
+    file.write_text(json.dumps({**header, "units": attack[:1] * 2}))
+    with pytest.raises(GameBatchError):
+        GameBatch(1, options={**OPTIONS, "positions": file})

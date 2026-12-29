@@ -2,7 +2,7 @@
 
 ## What this project is
 
-MIN-RTS is a minimalist hexagonal real-time strategy game that runs entirely in the browser, plus a reinforcement learning pipeline that trains agents to play it via self-play. The game is deterministic, simultaneous, multi-player, and competitive on a toroidal hex grid. The long-term vision is both a playable browser game and an AI training environment.
+MIN-RTS is a minimalist hexagonal real-time strategy game that runs entirely in the browser, plus a reinforcement learning pipeline that trains agents to play it via self-play. The game is deterministic, simultaneous, multi-player, and competitive on a toroidal hex grid. Its purpose is research: which minimum set of rules makes a tactic emerge by itself? The findings are in ../experiments/README.md.
 
 These instructions are for the AI assistant of the project, whichever it is. The author is Gianluca Calcagni. The assistant acts as trusted advisor, software architect, developer, and tester. Gianluca acts as product owner — final decisions on scope, priorities, and direction are his.
 
@@ -14,11 +14,13 @@ These instructions are for the AI assistant of the project, whichever it is. The
 | ARCHITECTURE.md | Client and server, classes, messages, visibility, recordings, AI training, decisions log |
 | DESIGN.md | Colours, factions, input, pages, visual cues |
 | ../CONTRIBUTING.md | Values, code style, tests, workflow |
+| RULES_GUIDE.md | How to write a rule, and how to find out what it causes |
+| ../experiments/ | What each experiment has found, with its reward and its model |
 | ROADMAP.md | What is still to do |
 
 ## Current state
 
-The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. What is left has a low priority or is on hold. Do not start any training without the consent of the product owner.
+The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. The next topic is the recognition and the training of advanced tactics: the agreed steps are in ROADMAP.md, "Next steps". Do not start any training without the consent of the product owner.
 
 - **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and any other program connect to it in the same way, and exchange only messages. The only exception is the training, which does not use the network.
 - **Client**: `index.html` never loads the engine, nor anything else from `src/server/`. It keeps the standing orders, and it decides the path of the units.
@@ -26,17 +28,20 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 - **Replay viewer**: `replay.html` shows the recorded games, either as a whole or from the point of view of a player.
 - **Rules**: `rules.js` is the only place where the rules are written. They can be replaced during a game (`GameServer.changeRules`).
 - **Training**: `python/minrts/` contains only the learning (independent PPO). The games are played by the JS engine, many at a time (`gameBatch.js`, through the option `training` of `server_cli.js`).
+- **Laboratory**: `lab.js` tells in less than a minute what some rules cause, without any training: if they are fair, and which plans win on the maps of `assets/maps/`.
+- **Recogniser**: `recogniser.py` watches a recorded game and tells which rounds are worth watching. It sees the whole map, so it never plays, and it never rewards the players.
 - **Tests**: `tests/tests.html` (JS) and `pytest` (Python).
 
 ### Known limitations
-- **The trained model has seen the default map only**, always with three players. Its units do not coordinate, so it is weak at finishing a game: the last enemy units run away. See "Training" in ROADMAP.md.
+- **The trained model has seen the default map only**, always with three players. It learnt before the last correction of the rules, which concerns a rare case (see experiments/README.md). Its units do not coordinate, so it is weak at finishing a game: the last enemy units run away. A shorter sight does not solve it (see experiments/6-one-step-sight). See "Training" in ROADMAP.md.
 - **The games live in the memory of the server**: closing it erases them all, by specification.
 
 ## Key design facts
 
 - Hex grid with axial coordinates, toroidal topology.
-- Simultaneous resolution with minimal-conflict strategy: an intent is granted only if it would be granted in any order of execution (`rules.js`).
-- Vanilla JS, zero external browser dependencies. On the Python side, only the training, the tests and `play.py --model` need something else (`numpy`, `torch`, `pytest`).
+- **The any-order principle**: all the units act at the same time, and an intent is granted only if it would be granted in any order of execution. It is applied in a loop until all the intents of the round are resolved (`rules.js`). See ARCHITECTURE.md §1.
+- **Zero-knowledge with fairness**: a player knows what its units can see, and what has stopped them, and nothing else. Even a blind unit sees, for one round, what it has hit. `GameEvent.getKnownEvents()` decides what each player is allowed to know, for both the live game and the replay viewer. The ghosts in the fog belong to the client. See ARCHITECTURE.md §1.
+- Vanilla JS, zero external browser dependencies. On the Python side, only the training, the tests, the recogniser and `play.py --model` need something else (`numpy`, `torch`, `pytest`).
 - Color-blind-friendly palette (Bang Wong). The names of the colours appear only in the `:root` block of `style.css`: any other CSS rule, and any JS code, must refer to semantics (`--color-neutral`, `is-neutral`) and never to actual colours.
 - Starting cells are never holes: `Map` turns them into normal cells.
 - The server resolves single-round commands only. The standing orders of a human player live in the client (`Order`), and `Pathfinder` plans the next steps so that friendly units never block each other (prioritized planning with a reservation table), but they attack the same enemy together.
@@ -44,7 +49,6 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 - A change of the rules needs no change anywhere else, Python included. It changes what a model should do, though: a model must be trained on the rules that it plays with.
 - xoshiro128\*\* PRNG owned by `Game`, seeded via the option `seed` of the server. All randomness in game logic draws from it, including the emoticons. Each `Bot` has its own instance, whose seed is drawn from the one of the game.
 - A remote player can be replaced by a `Bot` at any round (`ServerController.replacePlayer`): whoever resigns, whoever keeps the others waiting for longer than `maxWait`, or whoever the host decides. The others are not told.
-- Principled visibility: `GameEvent.getKnownEvents()` decides what each player is allowed to know, for both the live game and the replay viewer. The ghosts in the fog belong to the client. See ARCHITECTURE.md §1.
 - `BatchPlayer.observe()`, `Bot.getObservation()` and `python/minrts/observation.py` must always agree, and the tests compare them: a model only understands the encoding it was trained with. After any training, run `export_model.py`.
 - Observations are rotated to the player's local frame (crucial for self-play: without it, the agents only march in a straight line).
 - Ownership is server-assigned and per-recipient swapped: each `Gamer` carries a `faction` (`self`/`first-enemy`/`second-enemy`/`neutral`, as seen by the first player), and `buildRoundResult` swaps it so that the recipient is always `self` and neutrals are always `neutral`. See ARCHITECTURE.md §1 and DESIGN.md "Factions".

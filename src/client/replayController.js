@@ -65,7 +65,11 @@ class Recording { // A recorded game: its start, and all its rounds. The coordin
     }
     getNextIntents( state ) { // Gets what the units are about to do //
         console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
-        return ( state === this.lastState ) ? [] : this.rounds[ state ].intents || [];
+        if ( state === this.lastState ) return [];
+        /* A converted unit is recorded with the intent of its attacker, together with its own one. The older recordings do not have the latter */
+        return ( this.rounds[ state ].intents || [] ).map( function( intent ) {
+            return intent.ownIntent ? { unitId: intent.unitId, ...intent.ownIntent } : intent;
+        } );
     }
     getFaction( playerId, observer ) { // Gets the faction of a player as seen by another one. Without any observer, it is the first player who watches //
         console.assert( playerId, "Null argument found on method", this, playerId );
@@ -98,8 +102,6 @@ class ReplayViewer { // Shows a recording on the board //
     playToggleButtonElement; // button that starts and stops the automatic play
 
     // STATIC PROPERTIES //
-    static SIGHT_DEPTH = 2; // number of steps that a unit can see
-
     // CONSTRUCTOR //
     constructor( boardElement, statsElement, timeElement, roundElement, playToggleButtonElement ) {
         console.assert( boardElement && statsElement && timeElement && roundElement && playToggleButtonElement, "Null argument found on constructor", boardElement, statsElement, timeElement, roundElement, playToggleButtonElement );
@@ -222,22 +224,32 @@ class ReplayViewer { // Shows a recording on the board //
         console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
         let viewer = this;
         let sight = { cells: {}, holes: {} };
-        function look( x, y, depth ) { // Nobody can see behind a hole //
-            let coords = getCanonicalCoords( x, y, viewer.recording.config.length, viewer.recording.config.shape );
-            let cellId = coords.toString();
-            if ( viewer.holeCells[ cellId ] && depth > 0 ) {
-                sight.holes[ cellId ] = true;
-                return;
+        function look( unit ) { // Nobody can see behind a hole, but those next to a unit are always known //
+            let steps = unit.sight ?? DEFAULT_SIGHT;
+            let ownCells = { [ viewer.getCellId( unit.x, unit.y ) ]: true };
+            let lastCells = [ [ unit.x, unit.y ] ];
+            for ( let step = 1; step <= Math.max( steps, 1 ); ++step ) {
+                let nextCells = [];
+                lastCells.forEach( function( lastCoords ) {
+                    orderedDirections.forEach( function( direction ) {
+                        let increment = directionIncrements[ direction ];
+                        let coords = getCanonicalCoords( lastCoords[0] + increment[0], lastCoords[1] + increment[1], viewer.recording.config.length, viewer.recording.config.shape );
+                        let cellId = coords.toString();
+                        if ( viewer.holeCells[ cellId ] ) {
+                            sight.holes[ cellId ] = true;
+                        } else if ( step <= steps && !ownCells[ cellId ] ) {
+                            ownCells[ cellId ] = true;
+                            nextCells.push( coords );
+                        }
+                    } );
+                } );
+                lastCells = nextCells;
             }
-            sight.cells[ cellId ] = true;
-            if ( depth === ReplayViewer.SIGHT_DEPTH ) return;
-            orderedDirections.forEach( function( direction ) {
-                let increment = directionIncrements[ direction ];
-                look( coords[0] + increment[0], coords[1] + increment[1], depth + 1 );
-            } );
+            ( unit.revealedCells || [] ).forEach( function( coords ) { ownCells[ coords.toString() ] = true; } );
+            Object.assign( sight.cells, ownCells );
         }
         this.recording.getUnits( state ).forEach( function( unit ) {
-            if ( unit.playerId === viewer.player.id ) look( unit.x, unit.y, 0 );
+            if ( unit.playerId === viewer.player.id ) look( unit );
         } );
         return sight;
     }

@@ -1,0 +1,13 @@
+# The texts have the same line endings on every computer
+* text=auto eol=lf
+
+# Trained models, pictures and fonts are not texts
+*.pt    binary
+*.png   binary
+*.gif   binary
+*.woff2 binary
+
+# Data and generated files: GitHub hides their changes, and it does not count them among the languages of the project
+*.jsonl                    linguist-generated -diff
+experiments/**/*.json      linguist-generated -diff
+src/server/trainedModel.js linguist-generated -diff

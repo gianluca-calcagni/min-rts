@@ -1,0 +1,18 @@
+question: A lone unit is between its hunters and a dead end. Can the holes replace the friends that close the ways out?
+plans of A: Surround, Rush
+plans of B: Flee, Trained
+rounds: 60
+
+      . . . . . . .
+     . . . . . . . .
+    . . . . . . . . .
+   . . . . . . . . . .
+  . . . . # # # # # . .
+ . . . . . . . . . # . .
+. . A A . . B . . . # . .
+ . . . . . . . . . # . .
+  . . . . # # # # # . .
+   . . . . . . . . . .
+    . . . . . . . . .
+     . . . . . . . .
+      . . . . . . .

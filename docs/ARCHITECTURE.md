@@ -80,6 +80,7 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `Intent` | Server's internal representation of a unit's action for one round, plus its outcome |
 | `Step` | The next cell of an intent, and its direction |
 | `Rule` | One of the rules that resolve the conflicts: see "Rules" (Section 4). They are listed in `rules.js` |
+| `Sight` | The rule that decides how far each unit can see. It is in the same list |
 | `Gamer` | Server-side representation of a participant (human, AI, or External) with their global state |
 
 **bots.js, neuralNetwork.js — Computer players (loaded by the server, they depend on utils.js and trainedModel.js only)**
@@ -121,6 +122,17 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `FolderArchive` | Keeps the recordings in a folder, one file for each game |
 | `FileRecorder` | Writes the recording of a game on disk, round after round |
 | `ServerWebSocket` | One end of a WebSocket (RFC 6455), with the same interface as the `WebSocket` of the browsers |
+
+**lab.js, teams.js, laboratory.js — Laboratory in Node.js**
+| Class | Responsibility |
+|---|---|
+| `Team`, `teamPlans` | A scripted player whose units share what they see, and the plans that it can follow |
+| `DesignedMap` | A map with a purpose, read from a drawing |
+| `TacticFinder` | Finds the tactics that occur in a round, from what the recording says |
+| `FairnessCheck` | Plays the same game twice, the second time with a change that should not matter |
+| `Laboratory` | Plays the games of the report, and describes them |
+
+Its tests are in `tests.js`, like those of the engine. `nodeScripts.js` loads the scripts of the game for both programs, `lab.js` and `server_cli.js`.
 
 For each game, the `ServerController`:
 1. Receives `SubmitCommands` messages from clients
@@ -284,10 +296,13 @@ The server never trusts a client: it knows the player from its seat, it ignores 
             currentIntentDirection:       // direction string (Step.Direction value) or null
                 string | null,            // only populated with the ShowIntents cheat, since the queued
                                           // intents of the human player are known by the client only
+            sight: number,                // steps that the unit can see. Friendly units only
+            revealedCells: [ string ]     // IDs of the cells that the unit knows without seeing them,
+                                          // because somebody there has just stopped it. Friendly units only
         }
     ],
 
-    events: [                             // what happened this round, as far as this player can know (see "Principled visibility")
+    events: [                             // what happened this round, as far as this player can know (see "Zero-knowledge with fairness")
         {
             eventType: string,            // see event types below
             unitId: string,               // which unit this event concerns
@@ -302,7 +317,7 @@ The server never trusts a client: it knows the player from its seat, it ignores 
             newFaction:                   // faction of the unit after its conversion, as seen
                 string | null,            // by this player (for conversions only)
             attackerUnitId:               // unit that caused the conversion, unless it is out of
-                string | null             // sight (for conversions only)
+                string | null             // sight (for conversions only). If they are many, it is one of them
         }
     ],
 
@@ -386,20 +401,49 @@ Events are calculated by `GameEvent.getEventsOfRound()` in `utils.js`, starting 
 
 6. **Commands and intents**: The client sends `Command` objects (what the player wants). The server converts them to `Intent` objects (the domain's internal representation). The client never sees `Intent` directly — it sees the results in `events`.
 
-### Principled visibility
+### The any-order principle
 
-What a player can see is decided by these principles, in this order:
+All the units act at the same time, so nobody can have an advantage for going first. What happens in a round is decided by one principle:
 
-1. **Sight**: a player sees all the units in the cells that are visible after the round, and the intents that those units have just played — either granted or denied, and even if their targets are out of sight. Queued intents are never shown.
-2. **Fairness**: a player knows the reason why its own intents were denied. The event type tells it, and the units responsible for it are always in sight. The only exception is a conversion: a lost unit may be out of sight, together with its attacker. In that case the event is sent anyway.
+> **An intent is granted only if it would be granted in any order of execution.**
+
+Whatever depends on who goes first is denied. The principle is applied in a loop: each intent that is resolved can make some others certain, and the loop ends when all of them are resolved. It has these consequences:
+
+1. **A free cell** is entered by the only unit that wants it. If they are two or more, nobody enters, even if they are friends.
+2. **A cell about to be left** counts as free, because by then its unit has certainly gone.
+3. **A circle** of units that step into each other is denied: each one would need another to go first.
+4. **A unit** that stays in its cell is captured if a single player wants it, and this player is not its owner. A friend that steps into it is a defence, so it counts as somebody who wants it. When many units of the same player attack it, all of them are granted, because the result is the same in any order.
+5. **Nothing is decided too early**: whoever steps into a unit could be captured in the meanwhile, and its intent would vanish. The unit is decided only when it is known who is left.
+
+Only one choice does not come from the principle: a unit that can leave always escapes from its attackers, because the moves are resolved before the captures.
+
+This principle and the next one, "Zero-knowledge with fairness", are what makes the game fair: the first one decides what happens, the second one who knows it. The any-order principle is applied by `rules.js` (see "Rules", Section 4). The rules written by others can ignore it: the laboratory tells if the order of the units matters.
+
+### Zero-knowledge with fairness
+
+What a player knows is decided by one principle:
+
+> **A player knows what its units can see, and what has stopped them. Nothing else.**
+
+In detail:
+
+1. **Sight**: a player sees all the units in the cells that are visible after the round, and the intents that those units have just played — either granted or denied, and even if their targets are out of sight. Queued intents are never shown. The only exception is a unit that has just been captured: it changes side and it forgets its past, so its own intent is not sent to anybody, and the one of its attacker takes its place.
+2. **Fairness**: a player knows the reason why its own intents were denied. Even a blind unit sees, for one round, what it has hit or what has stopped it. If it is a unit, the player knows its ID, its position, its owner, and what it has just done. This is who can stop a unit:
+    - whoever is in the targeted cell
+    - if that cell is empty, all the others that wanted it
+    - if the unit was attacking, the other players that wanted the same target.
+
+    When a group stops a unit, all its members count, because each of them would have been enough: by the any-order principle, any of them could have gone first.
+
+    With a sight of two steps or more, they are always in sight. With a shorter one, their cells are in `Unit.revealedCells`. Whoever wanted the same cell without any effect, because it was captured or because it was going around in a circle, stays unknown. The event of a lost unit is always sent too, even if the unit and its attacker are out of sight.
 3. **Zero-knowledge**: a player does not know anything else. In particular, there is no trace of the units that have left the sight, nor of the attackers out of sight.
 4. **Deduction**: the client can show what the player could deduce. A unit converted out of sight cannot have moved, so it is shown as a ghost for one round, with its new faction.
 
-The same principles apply to the holes when the option `unknownHoles` is active. A hole is in sight up to two steps away from a unit, unless it is behind another hole. The player remembers all the holes seen so far, and a hole never seen looks like any other cell in the fog. Any hole next to a unit is always known, so an unknown hole can never deny an intent.
+The same applies to the holes when the option `unknownHoles` is active. A hole is in sight as far as the unit can see, unless it is behind another hole. The player remembers all the holes seen so far, and a hole never seen looks like any other cell in the fog. Any hole next to a unit is always known, so an unknown hole can never deny an intent.
 
 As a quality-of-life feature, the client remembers the neutral units where they were seen the last time, and shows them as ghosts. They may not be there anymore. A ghost disappears as soon as its cell, or its unit, is in sight again.
 
-The first three principles are enforced by the server through `GameEvent.getKnownEvents()`. The ghosts belong to the client only. The replay viewer applies the same rules when a player is selected.
+The first three points are enforced by the server through `GameEvent.getKnownEvents()`. The ghosts belong to the client only. The replay viewer applies the same rules when a player is selected.
 
 ### Coordinate translation
 
@@ -453,9 +497,10 @@ One JSON object per line. The file extension is `.jsonl`. Each line is independe
     "shape": "Hexagon",
     "degreesOfFreedom": "hexagonal",
     "resourcePattern": "Kaleido",
+    "carvings": 1,
     "seed": 42,
     "unknownHoles": false,
-    "rules": "9beb36b2"
+    "rules": "f7a9ab2e"
   },
   "players": [
     { "id": "p1", "name": "Myself", "type": "Human",      "originX": 5,  "originY": -3, "rotation": 0, "isMirrored": false },
@@ -497,7 +542,11 @@ All coordinates are **global** (server-side canonical). Player origins, rotation
 
 Each round includes a **complete unit snapshot** (all units, their current positions and ownership) plus the **intents with outcomes**. Complete snapshots enable random-access scrubbing in the replay viewer without sequential replay from round 0. With 40 units, each round takes about 7 KB: a game of 400 rounds is a file of less than 3 MB, which becomes 15 times smaller when compressed.
 
+A unit can have two more fields. `sight` is the number of steps that it sees, and it is missing if they are two. `revealedCells` is the list of the cells that it knows without seeing them, and it is missing if there are none. The older recordings have neither, because the sight was always two steps.
+
 `rules` is the fingerprint of the rules (see Section 4). If they change during the game, the first round that follows the new ones has the field `rules` too.
+
+A captured unit has the intent of its attacker, always denied, together with its own one in the field `ownIntent` (all the fields of an intent, except for `unitId`). For example, a unit that was fleeing while its way out was closed has an `ownIntent` with the `denyReason` `MovementBlock`. The players never know it: neither during the game, nor in the replay from their point of view. In the replay of the whole map, it is the arrow of a unit that is about to be captured. The older recordings do not have this field.
 
 Denied intents also carry a `denyReason` (an `Intent.DenyReason` value). The field is optional: when it is missing, the replay shows a generic denial.
 
@@ -533,7 +582,7 @@ No game engine needed. No browser needed. A Python script reading NDJSON lines c
 
 ## 3. Information Leakage Audit
 
-A player can read all the messages of the server through the DevTools, even if the UI does not show them. Hence the messages must respect the principles in "Principled visibility" (Section 1).
+A player can read all the messages of the server through the DevTools, even if the UI does not show them. Hence the messages must respect "Zero-knowledge with fairness" (Section 1).
 
 **Not leaking (verified with simulated games):** events (units in sight, and units just lost by the player), attackers out of sight, `visitedCells` (filtered by player), `holeCells` and `visibleHoles` (with `unknownHoles`, only the holes that the player has seen), unit IDs (random emoticons, not sequential), enemy intent directions (gated behind the `ShowIntents` cheat), coordinates (all translated to local), owners of the units (only the faction is sent, and it is swapped for each recipient), names of the players, and the fact that a computer player has replaced somebody.
 
@@ -552,6 +601,8 @@ A player can read all the messages of the server through the DevTools, even if t
 
 The rules are the list `gameRules` in `rules.js`, and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants or denies some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order.
 
+The list also contains exactly one `Sight`: a function that gets how many steps away a unit can see, from what the unit has just done. The server asks it once per round for each unit (`Unit.look()`), and everybody else receives the answer: the messages and the recordings carry the number of steps, so neither the bots, nor Python, nor the pages know the rule.
+
 They can be replaced at any time, even during a game, since a round does not remember anything about the rules of the previous one:
 
 1. `Rule.read( text )` runs the text of the file and gets its list of rules. It is the text of a program, so only the host can choose it: no message can change the rules.
@@ -559,6 +610,8 @@ They can be replaced at any time, even during a game, since a round does not rem
 3. `GameServer.changeRules( text )` gives them to all the games, which follow them from their next round on.
 
 `server_cli.js` does it whenever the file changes (it looks twice per second), and it gives up after 5 seconds if the rules never end. A page can neither watch a file nor stop a script that never ends, so in the tab the host chooses the file again after each change.
+
+The rules should be fair, but nothing forces them to be: `Rule.check()` only looks for mistakes, while `FairnessCheck` tells if anybody has an advantage. It uses maps of the shape `Rhombus`, because a hexagon that crosses its own borders is different from its mirror image. How to write a rule is described in RULES_GUIDE.md.
 
 `Rule.getFingerprint()` gives eight characters that depend on the names and on the code of the rules. The recordings and the training write them down, to tell which rules were followed.
 
@@ -596,6 +649,8 @@ The counts, the results and the outcomes are about the round that has just been 
 
 **Performance.** With three players on a map of length 9, random moves and one observation for each unit, an Apple M4 plays about 10,000 rounds per second with one process, and 23,000 with four. With two computer players out of three it plays about 2,000, because they receive real messages.
 
+**Chosen positions.** With the option `positions`, the games start from the positions written in a file, to test a model on a precise situation, such as one unit against three hunters. Each line has the same format as the first line of a recording, but only these fields matter: `type` (`"header"`), `config` (`length`, `shape`, `degreesOfFreedom`), `units` (`x`, `y`, `playerId`, in the order of their indexes), and `holeCells`. Without the latter, the holes depend on the degrees of freedom only. The players are `p1`, `p2` and so on, in the order of the option `players`, and the neutral player is the next one. The other lines are ignored, so a recording is a valid file too. The game with the seed N starts from the position number N modulo the number of positions, counting from 0. All the positions are checked before the first game (`Game.setPosition`).
+
 **Reproducibility.** The same seed, options and actions always give the same games. During a training the rules never change: `train_ppo.py` follows its own copy of the file.
 
 ### Policy architecture
@@ -612,7 +667,7 @@ Input (140) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) pol
 
 For each unit, the observation is its local 2-hop hex neighborhood (19 cells) plus its previous direction.
 
-**Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`. Neutral units count as enemies.
+**Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`. Neutral units count as enemies. The cells that the unit cannot see are fog. With a sight longer than two steps, whatever is farther is ignored.
 
 **Previous direction (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}`. `+7 = 140`. The units that have just been captured have the direction of their attacker.
 
@@ -631,13 +686,7 @@ A unit that tries to enter a hole holds. On the contrary, the server would look 
 
 ### Reward
 
-At each round, a unit earns the sum of these numbers (see `rollout.py`):
-
-| Reward | For whom | Why |
-|---|---|---|
-| `0.05` for each unit gained by the player, minus the average of its rivals | All the units of the player | The units are a team, and what a rival gains is a loss. It is small, because it is shared by everybody |
-| `+0.5` for capturing, `−0.5` for being captured | The attackers, and the captured unit | Each unit learns from what it has done by itself. All those that attack together earn the same |
-| `+5` for the victory, `−5` for the defeat | All the units of the player | It is the real objective |
+At each round, `rollout.py` gives to each unit a small share of what its player has gained, a personal reward for what it has captured or for being captured, and the final result. The numbers, their reasons, and what they really pay for are in [experiments/1-baseline](../experiments/1-baseline/README.md).
 
 A game that is stopped after `maxRounds` has no result: the training assumes that its future was worth as much as its present, so that a model gains nothing by wasting time.
 
@@ -645,16 +694,24 @@ A game that is stopped after `maxRounds` has no result: the training assumes tha
 
 Independent PPO (de Witt et al., 2020): each unit is an agent of its own, and all of them share the same network. `rollout.py` follows each unit from round to round and estimates its advantages with GAE (Schulman et al., 2015). The sequence of a unit ends when the game ends, or when the unit is captured: its next actions belong to another player. `train_ppo.py` improves the network with a few passes of small batches. Only one thread is used by the network: it is so small that many threads only wait for each other, especially if the computer is busy.
 
-### Baseline
+### Trained models
 
-The current model of the players of type `Trained` (`python/ppo_model.pt`), to be compared with the next ones: default options and rules, 250 epochs, 12 minutes and 43 seconds on an Apple M4 busy with other programs. Each line is about 100 new games against two computer players of the same type, up to 800 rounds:
+The model of the players of type `Trained` (`python/ppo_model.pt`) is the one of [experiments/1-baseline](../experiments/1-baseline/README.md), and all the next ones are compared with it. The folder `experiments/` contains the results of all the trainings and of the tests, included those that failed. This document describes only how the programs work.
 
-| Rivals | Victories | Defeats |
+### Recogniser
+
+`recogniser.py` looks at a recorded game and guesses what comes next. It contains two networks that make the same guesses: who will own each unit after 8 and after 32 rounds, who will win, and the final share of the units.
+
+| Network | What it knows | Structure |
 |---|---|---|
-| `Aggressive`, `Aggressive` | 99 | 1 |
-| `Hunter`, `Hunter` | 80 | 20 |
+| `BoardNetwork` | The whole map: units, owners, holes, and what each unit has just tried to do | Six layers, each one mixing a cell with those next to it (about 100K parameters) |
+| `CountingNetwork` | How many units each player has, how many holes there are, and how big the map is | Two small layers |
 
-Against itself, 19 games out of 64 were over within 600 rounds. In the others, the leader owns almost all the units but it cannot reach the last ones, which run away at the same speed: see "Stale games" in ROADMAP.md.
+What matters is the difference between the two. If the first one is more optimistic about a player, the reason is where the units are, not how many they are: it is called **advantage**. The **surprise** is how unlikely the real outcome was, compared with how uncertain the network was.
+
+**Training** (`train_recogniser.py`): the model of the players plays against itself on seven kinds of maps, then the recogniser sees one state out of four. The players are shuffled and the map is rotated, so that nobody is special. Afterwards the recordings are erased.
+
+The results are in [experiments/3-recogniser](../experiments/3-recogniser/README.md).
 
 ### Seeded random numbers
 
@@ -704,9 +761,16 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
+| The any-order principle **(PO)** | See Section 1. It is the basis of a fair game, as zero-knowledge with fairness is for what the players know. Until December 2026 the rules decided a unit while the fate of one of its attackers was still unknown, so a defence could be broken by stepping into an attacker. It was a mistake, not a tactic. |
+| All the units that capture together are granted | Until December 2026 the rules granted only the first one of the list. The unit changed side anyway, but which intent was granted depended on the order. The messages and the recordings still name a single attacker, because there is room for one: it is only a description, and it decides nothing. |
 | The neutral units are `Passive` | They are a fixed incentive that shapes the positioning. Neutral units that move randomly would add variance, without anything to learn from it. |
 | `Kaleido` is the default pattern | It is `Snowflake` plus a randomly chosen cell, which becomes a hole and is reflected through the same 12-fold D6 symmetry (`getSnowflakeSymmetryCoords`). It gives a different terrain to each seed, without any change to the observations of the AI. It never touches a starting cell, nor the origin, and a breadth-first search checks that the map is still connected (`Map.areNonHoleCellsConnected`). After 30 failed attempts the pattern is a plain `Snowflake`. |
+| `carvings` repeats the same step of `Kaleido` | One number is enough to go from an open map to one made of rooms, without drawing any layout by hand: all the maps stay symmetric, connected, and decided by their seed. When there is not enough room for the usual number of neutral units, there are fewer of them. |
 | Starting cells are never holes **(PO)** | With some combinations of map length and degrees of freedom, a starting position would be a hole. The starting positions stay the same, because moving them would become a complex math problem, and that cell becomes a normal one. |
+| Unfair rules are reported, not refused **(PO)** | A fair rule makes a finding more robust, but an unfair one can still be a good experiment. |
+| The laboratory plays with scripted teams instead of training a model | A training takes much longer, and its outcome depends on luck. If a plan that follows a tactic does not beat a plan that ignores it, no model has a reason to learn it. The opposite is not true: the baseline ignores tactics that pay. |
+| The maps of the laboratory are drawings | A person and a language model can both read them and draw new ones. They become positions, in the same format as the start of a recording. |
+| A tactic is defined by what the units wanted to do, not by why they were stopped | The reasons depend on the rules, while the same definitions must work with any rules. |
 | `SeededRandom` is xoshiro128\*\* | Fast and good 32-bit generator, about 20 lines of plain JS. It is owned by `Game`, and it makes the games reproducible. |
 | The units have no name, and their ID is an emoticon **(PO)** | Each emoticon of the pool `unitEmojis` is used once per game. Only the maps with more units than emoticons (length 20 or more) use them again, with a numeric suffix. In some old recordings, whose units are called `u1`, `u2`, and so on, the replay viewer shows an emoticon anyway. |
 | Game over stops the game for that player | The server ignores any command received after that. |
@@ -715,11 +779,16 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
-| Principled visibility **(PO)** | See Section 1. Events about units that the player cannot see are not sent, except for the units that the player has just lost. Neutral units seen in the past are remembered as ghosts. |
+| Zero-knowledge with fairness **(PO)** | See Section 1. Events about units that the player cannot see are not sent, except for the units that the player has just lost. Neutral units seen in the past are remembered as ghosts. |
 | Queued enemy intents are never shown **(PO)** | In a per-player replay, the units of the other players have no arrows, like in the live game: the signs of the outcomes show the intents that were just resolved. The global view shows all the queued intents. |
+| Nobody is told what a captured unit was trying to do | It could be known, because the denied intents of the units in sight are. But the unit has changed side, and its past goes with it: it is simpler, and it gives no advantage to whoever captures. It applies also to a unit that has stopped another one, and that was captured in the same round: it is shown, with the intent of its attacker. |
 | Each player has its own coordinates | `globalToLocal` and `localToGlobal` translate everything that travels, so that the starting cell is always (0,0). The rotations are [0,2,4] for the hexagon and [0,3] for the rhombus, i.e. 120° and 180° apart: the "forward" direction is the same for everybody. |
 | The server sends the holes | The client cannot calculate them, because `isHole` depends on the global coordinates. |
 | Factions are swapped for each recipient | Each client sees its own units as `self`, and it cannot tell which seat the others occupy. |
+| The sight is a rule **(PO)** | It decides which tactics are possible as much as the conflicts do, so it must be as easy to change. |
+| The standard sight is still two steps | One step seemed to cure the games that never end, but not after a training: see experiments/6-one-step-sight. |
+| The sight is a number of steps, instead of a list of cells | A number cannot favour a direction or a place, it is easy to send and to record, and two units with the same sight see each other. It cannot describe a unit that sees only ahead. |
+| Whoever stops a unit is revealed, whatever the sight is | Otherwise a player would not know why its orders fail. With a sight of zero, it is the only thing that it knows. |
 | Discoverable holes are an option, on by default **(PO)** | `unknownHoles` applies the principles of visibility to the holes. The server sends the holes in sight at each round, and each player remembers them. The engine does not change: the same seed gives the same game between bots, with or without the option. |
 | Mirrored views are an option, off by default **(PO)** | They make left and right equivalent, but they are complex. The code stays, so that the decision can be revisited. The mirrors are drawn after the map and the units, hence the option does not change the map of a seed. |
 | The names are not sent to the other players | They are known by the host and saved in the recordings. The factions already hide which seat each rival has, and the names would weaken that. |
@@ -760,8 +829,9 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
+| A captured unit is recorded with its own intent too | It is the clearest sign of a pincer: the unit wanted to flee, but somebody closed the way out. It is a separate field, so that whatever the players see does not change. |
 | Each line contains all the units | Any round can be shown without playing the previous ones. A round with 40 units takes about 7 KB. |
-| The visibility is not recorded | The size of the file would be multiplied by the number of players. The replay viewer calculates it from the units and the holes. |
+| The visible cells are not recorded | The size of the file would be multiplied by the number of players. The replay viewer calculates them from the units, their sight, and the holes. |
 | A game can be watched only when it is over **(PO)** | A recording shows everything. |
 | The replay viewer asks the server for the recordings | The alternatives were a link to a file, which does not work between two local tabs, or a different way for each server. With a message, the same code works everywhere, and the server can refuse to show a game that is not over. The ID of the game is enough to watch it: it is a random UUID, known by its players and by the host only. |
 
@@ -775,5 +845,10 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | The rules can change during a game, but not during a training **(PO)** | Watching a model that reacts to new rules is instructive. On the contrary, a model trained on rules that change halfway cannot be compared with anything: train one model for each set of rules. |
 | Each unit is an agent, and the reward belongs to its team | Independent PPO is the simplest algorithm of its kind, and a strong baseline. The former program treated the units of a player as consecutive moments of one agent, so the rewards leaked from one unit to another. |
 | All the units share one small policy | One network of about 36K parameters, for all the units and all the players. It can be trained without a GPU. With hidden layers of 64 it plays faster, but it learns less: after the same 100 seconds of training, it wins half of the games against two `Hunter`, instead of most of them. |
-| The rewards are small, compared with the rivals, and partly personal | Measured with 100 seconds of training for each version, then 48 games against two `Hunter`. With `±100` for the result and `+1` for each unit gained, as in the older programs: no victory. With small numbers, compared with the rivals: 38%. With a personal reward for each capture too: 50%. |
+| The rewards are small, compared with the rivals, and partly personal | The three versions that were compared are in experiments/1-baseline. |
+| A position has the same format as the start of a recording | There is no other format to learn, and any recorded game can provide one. It is available to the training mode only, because it is meant for the exams of the models. |
+| The recogniser compares two networks | The chances of winning depend mostly on the number of units. A second network that only counts them tells how much of a forecast comes from the position. |
+| The recogniser guesses the owner of each unit, not only the winner | There are about 40 answers for each state instead of one, and they tell where something is happening. |
+| The reward of a capture belongs to its attackers only | Sharing it with all the units nearby makes them cooperate, but they win much less: see experiments/4-shared-reward. |
+| The recogniser does not reward the players | Otherwise they would learn to please it rather than to win. |
 | The training is recorded in the same format as the games | It can be watched in `replay.html`. Passing the tests does not mean that the behaviour is correct. |

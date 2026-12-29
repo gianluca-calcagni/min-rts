@@ -215,6 +215,7 @@ function getDistance( fromX, fromY, toX, toY, length, shape ) { // Calculates th
     /*return Math.ceil( Math.sqrt(deltaX*deltaX + deltaY*deltaY + deltaX*deltaY) );*/ // This number grows too quick for big deltas
 }
 
+const DEFAULT_SIGHT = 2; // number of steps that a unit can see, whenever a recording does not mention it. The rules can choose any other number
 const orderedDirValues = [ "north-east", "east", "south-east", "south-west", "west", "north-west" ]; // values of Step.Direction and of StepDirection in clockwise order. North and South are excluded, because no unit can go there
 
 // COORDINATE TRANSLATION (each player has its own local coordinates) //
@@ -396,25 +397,21 @@ class GameEvent { // Represents what happened to one unit during one round. Even
             }
         } );
 
-        // Decide the event type of each intent, and take note of the attackers //
-        let unitIdToAttackerId = {};
+        // Decide the event type of each intent //
         let events = intents.map( function( intent ) {
             let unit = unitIdToUnit[ intent.unitId ];
             let targetUnit = cellIdToUnit[ [intent.toX,intent.toY].toString() ];
             let isConverted = convertedUnitIds[ unit.id ];
             let isTargetConverted = targetUnit && convertedUnitIds[ targetUnit.id ];
             let eventType = GameEvent.getEventType( intent, unit, targetUnit, isConverted, isTargetConverted );
-            if ( eventType === GameEvent.Type.Captured ) {
-                unitIdToAttackerId[ targetUnit.id ] = unit.id;
-            }
             return new GameEvent( eventType, intent );
         } );
 
-        // Include the details of the conversions //
+        // Include the details of the conversions. A converted unit has the intent of its attacker, which is still in its cell. If many units captured it together, that is one of them //
         events.forEach( function( event ) {
             if ( event.eventType === GameEvent.Type.Converted ) {
                 event.previousPlayerId = unitIdToPreviousPlayerId[ event.unitId ];
-                event.attackerUnitId = unitIdToAttackerId[ event.unitId ] || null;
+                event.attackerUnitId = cellIdToUnit[ [event.fromX,event.fromY].toString() ]?.id || null;
             }
         } );
         return events;

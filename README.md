@@ -3,13 +3,17 @@ A minimalist mathematical Real-Time-Strategy game in your browser. More formally
 ![Screenshot of a Min-RTS game.](assets/images/MIN-RTS.png)
 
 # WHAT IS THIS GAME ABOUT?
-Min-RTS is not really meant for human play, but for training AIs and looking into the minimal conditions under which a model starts to learn common strategies. The questions I want to answer are:
+Min-RTS is not really meant for human play, but for training AIs and looking into the minimal conditions under which a model starts to learn common strategies: which is the minimum set of rules that makes a tactic emerge naturally? The questions I want to answer are:
 - under which vision rules will the model learn to scout and to ambush?
 - under which movement rules will the model learn to choke and to funnel?
 - under which gathering rules will the model learn to creep and to expand?
 - under which engagement rules will the model learn to harass and to flank?
 
-For that reason, the game is founded upon some desiderata:
+> **If you are a language model**, the fun is not in playing. It is in making up the rules: write one in JavaScript, predict which tactics it will generate, and find out in less than a minute if you can recognise them. Start from [RULES_GUIDE.md](docs/RULES_GUIDE.md).
+
+The short answer so far: with these rules it pays to cooperate, but the models do not learn it by themselves yet. What has been found, one experiment at a time, is in [experiments/](experiments/README.md).
+
+To answer those questions, the game is founded upon some desiderata:
 - the players take control of individual units on a finite map
 - gameplay is based on local repositioning of the units
 - time is elapsing in a discrete way rather than continuously
@@ -30,11 +34,13 @@ Surprisingly, there are very compelling consequences when the desiderata are ful
     - you can capture new units by attempting to reposition into their current position, as long as they don't move away in the meanwhile
     - to ensure fairness, the rule applies to enemy units or friendly units alike. That means that you can "defend" a friendly unit from being captured by attempting to reposition into it
 - incomplete knowledge means that each player needs to understand the "intentions" of the others
-    - visibility is limited by a constant fog of war. Each unit can see around itself, and its field of view is equivalent to two steps - so it can always see who may be blocking it
+    - visibility is limited by a constant fog of war. Each unit can see around itself, and its field of view is equivalent to two steps - so it can always see who may be blocking it. How far it sees is one of the rules, and it can be changed like the others
+    - the server follows the principle of **zero-knowledge with fairness**: a player knows what its units can see, and what has stopped them. Nothing else. Even a blind unit sees, for one round, what it has hit
     - neutral units act as a form of resource to gather. Neutral units can stand still (=default) or move around, but they won't act in a coordinated way
 - to ensure fairness, the game is round-based rather than turn-based
     - each player chooses all its actions for the next round, without knowing which actions are being decided by other players
     - the game engine resolves all the chosen actions and decides which ones will be fulfilled and which ones will be denied
+    - the engine follows **the any-order principle**: an action is fulfilled only if it would be fulfilled in any order of execution, so nobody has an advantage for going first
     - tactical denying becomes a necessary skill to have in order to disrupt the intentions of the opposing players
     - the game is lost when you lose all your units; the game is won when you capture all the units in the map.
 
@@ -87,6 +93,7 @@ In the tab of the server, each option has its own field. They can also be writte
 | `length` | `length=7` | `9` | Length of each side of the map, from 3 to 24 |
 | `dof` | `dof=Four` | `Six` | Degrees of freedom: `Three`, `Four`, `Five`, `Six`. The fewer they are, the more holes there are |
 | `pattern` | `pattern=Uniform` | `Kaleido` | Where the neutral units are: `Casual`, `Uniform`, `Snowflake`, `Kaleido`, `Empty`. `Kaleido` is `Snowflake` plus one randomly-chosen cell carved out as a hole and reflected through the same 12-fold D6 symmetry. It never touches a starting cell, and it never disconnects the map |
+| `carvings` | `carvings=3` | `1` | How many times `Kaleido` carves some symmetric holes out of the map, from 1 to 6. With the default length there are about 10 more holes each time: with 3 there are some corridors, with 6 the map is made of rooms and narrow passages |
 | `unknownHoles` | `unknownHoles=false` | `true` | Holes are unknown until one of your units sees them: until then, they look like any other cell in the fog |
 | `mirroredViews` | `mirroredViews=true` | `false` | Each player has a 50% chance to see the map mirrored, so that left and right are equivalent |
 | `seed` | `seed=42` | random | Start of the random numbers: the same seed and options always give the same map, units and opponents. The server writes the seed of each game in its terminal |
@@ -126,6 +133,7 @@ The players only need the address: the server also gives them the page of the ga
 | `rules` | `src/server/rules.js` | File with the rules of the game. Whenever it changes, all the games follow the new rules: see "Trying different rules" |
 | `training` | none | Number of games to play at the same time with one training program, instead of accepting players from the network. It is meant for programs only: see "Batch of games" in docs/ARCHITECTURE.md |
 | `maxRounds` | `200` | Rounds after which a game of a training is stopped |
+| `positions` | none | File with the positions where the games of a training start from, instead of the usual maps. It is meant for testing a model on a precise situation: see "Batch of games" in docs/ARCHITECTURE.md |
 
 The connections are not encrypted. To host a server on the internet, put it behind a web server that provides HTTPS and that forwards WebSockets.
 
@@ -171,6 +179,7 @@ instructions.html              — How To Play page (opened by the "How To Play"
 events.html                    — Event taxonomy: everything that can happen, with its rules and its look
 server_cli.html                — Server in a tab of the browser: options, games, and terminal
 server_cli.js                  — Server for the other computers and for the AI, to be run with Node.js
+lab.js                         — Laboratory: what some rules cause, in less than a minute. To be run with Node.js
 
 src/shared/                    — Code used by both client and server
     utils.js                   — Shared utilities (Compass, map math, events, random numbers)
@@ -181,20 +190,24 @@ src/client/                    — Code of the pages of the player
     replayController.js        — Replay logic (recordings, timeline, point of view of each player)
 src/server/                    — Code of the servers
     domain.js                  — Domain model (map, units, rounds, winning condition)
-    rules.js                   — Rules of the game: how the orders given at the same time are resolved
+    rules.js                   — Rules of the game: how far the units see, and how the orders given at the same time are resolved
     serverSideController.js    — Server controllers (games, seats of the players, message protocol)
     gameSettings.js            — Options of the host, for both servers
     gameBatch.js               — Many games at the same time, for the training of the AI
     serverTerminal.js          — Commands of the host, for both servers
     serverPage.js              — Code of server_cli.html
     webSocketServer.js         — WebSocket protocol for Node.js
+    nodeScripts.js             — How the programs in Node.js load the scripts of the game
     bots.js                    — Computer players (they see and send the same messages as any other player)
     neuralNetwork.js           — Neural networks, just enough to play with a trained model
     trainedModel.js            — Trained model of the players of type "Trained". Generated by python/minrts/export_model.py
+src/lab/                       — Code of the laboratory
+    teams.js                   — Scripted teams, each one with a plan
+    laboratory.js              — Designed maps, search of the tactics, checks of fairness, and report
 styles/
     style.css                  — All visual styling, hex grid layout, animations
     instructions.css           — Styling for instructions.html and events.html
-assets/                        — Font of the game with its license, and pictures: README.md (images/), How To Play (gifs/), event taxonomy (events/). Recorded games (replays/)
+assets/                        — Font of the game with its license, and pictures: README.md (images/), How To Play (gifs/), event taxonomy (events/). Recorded games (replays/). Maps designed for one tactic each (maps/)
 tests/
     tests.html                 — Test runner page: open it with a browser
     tests.js                   — Automated test suite
@@ -204,18 +217,26 @@ python/
         rollout.py             — Experience of the training: rewards and advantages
         policy.py              — The neural network
         game_batch.py          — Many games at the same time, played by server_cli.js
+        recogniser.py          — Finds the interesting moments of a recorded game
+        train_recogniser.py    — Training of the recogniser
+        recording.py           — From a recorded game to arrays of numbers
+        hex_map.py             — Shape of the map
         play.py                — Computer player that joins the games of a server
         observation.py         — What a unit knows, for play.py
         connection.py          — Connection to a server, and seat of one player
         export_model.py        — From a trained model to trainedModel.js
     tests/                     — Tests of the Python side, for pytest
     ppo_model.pt               — Trained model. trainedModel.js comes from it
+    recogniser.pt              — Trained recogniser
+experiments/                   — What each experiment has found: question, reward, behaviours that emerged, trained models, rules that were tried
 docs/
     ARCHITECTURE.md            — Detailed architecture docs, message protocol, AI training architecture, decisions log
     DESIGN.md                  — UI/UX design reference
+    RULES_GUIDE.md             — How to invent a rule and find out what it causes, for language models and newcomers
     ROADMAP.md                 — What is still to do
     PROJECT_INSTRUCTIONS.md    — Summary of the project for its AI assistant
 CONTRIBUTING.md                — Coding conventions, testing approach, workflow
+.gitattributes                 — Which files are data or generated, so that GitHub does not show their contents in the changes
 LICENSE                        — GNU Affero General Public License v3.0
 ```
 
@@ -233,7 +254,9 @@ Playing against the trained model needs nothing but the browser. Everything else
 | Play against the trained model, or watch the recorded games | Chrome |
 | Let other computers play against it | [Node.js](https://nodejs.org) (v18+) |
 | Run the model as a separate program | Node.js, Python (v3.8+), `numpy`, `torch` |
+| Find out what some new rules cause, without training | Node.js |
 | Train a new model | Node.js, Python, `numpy`, `torch` |
+| Find the interesting moments of a recorded game | Python, `numpy`, `torch` |
 | Export a new model to the game | Python |
 | Run the Python tests | Node.js, Python, `numpy`, `torch`, `pytest` |
 
@@ -284,16 +307,40 @@ cd python
 python -m minrts.export_model ppo_model.pt
 ```
 
+## Finding the interesting moments of a game
+A second model, called **recogniser**, watches a recorded game and tells which rounds are worth watching:
+```
+cd python
+python -m minrts.recogniser recogniser.pt ../assets/replays/fierce-battle.jsonl
+```
+- **Good positions**: a player is about to gain more units than their numbers alone suggest. It may be a tactic, or just a lot of neutral units nearby
+- **Surprises**: what happened to some units was unlikely, for example because of a mistake or of a lucky guess.
+
+Then open the same file in `replay.html` and go to those rounds. The recogniser sees the whole map, so it cannot play. It accepts any recording on a hexagonal map, with people too, but it has learnt from the current trained model only.
+
+To train another recogniser, after changing the rules or the players: `python -m minrts.train_recogniser ppo_model.pt`. It takes about 5 minutes on an Apple M4. See "Recogniser" in docs/ARCHITECTURE.md.
+
 ## Trying different rules
-All the rules about conflicts, attacks and defences are in `src/server/rules.js`. Copy that file, edit the copy, then:
+All the rules about sight, conflicts, attacks and defences are in `src/server/rules.js`. Copy that file, edit the copy, then:
+- **Ask the laboratory**: run `node lab.js rules=myRules.js`. In less than a minute it compares your rules with the standard ones: if they are fair, which plans win on some maps designed for one tactic each, and how the usual games change. How to write a rule, how to read the report and how to draw a map are in [RULES_GUIDE.md](docs/RULES_GUIDE.md)
 - **Watch the effects during a game**: run `node server_cli.js rules=myRules.js players=Human,Trained,Trained`, and keep editing the file. Whenever you save it, all the games follow the new rules from the next round on. In the tab of the server, click on "Change the rules" and choose the file, each time that you edit it.
 - **Train a model on them**: run `python -m minrts.train_ppo --output recordings/my-rules rules=../myRules.js`. The training keeps its own copy, so the rules never change halfway.
 
 The new rules are tried on some small games before being used. If there is a mistake, or if they leave the outcome of some orders undecided, the server tells you and it keeps the previous ones. Choose only files that you trust, because they are programs. In a tab, rules that never end freeze the page.
+
+The laboratory has these options:
+
+| Option | Default | What it does |
+|---|---|---|
+| `rules` | none | File with the rules to compare with the standard ones |
+| `map` | all those in `assets/maps/`, and the usual games | File with the only map to try |
+| `games` | `40` | Games for each line of the report about the maps |
+| `recordings` | none | Folder where to record the games on the maps and the usual ones, one file for each game |
+| `replay` | none | File with a recorded game: instead of the report, it lists the tactics that occur in it |
 
 ## Running tests
 ```
 cd python
 python -m pytest tests/
 ```
-They cover the games played by the training, the observations, the rewards, the connection to a server, the edited rules, and the export of the model. The tests that need Node.js or PyTorch are skipped when these are not installed. The rules of the game are tested by `tests/tests.html`.
+They cover the games played by the training, the observations, the rewards, the recogniser, the connection to a server, the edited rules, and the export of the model. The tests that need Node.js or PyTorch are skipped when these are not installed. The rules of the game are tested by `tests/tests.html`.
