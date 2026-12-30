@@ -24,6 +24,8 @@ def _choose(observations) -> list:
     "length=3 shape=Square",
     "length=4 cheats=NoFogOfWar",
     "length=5 rules=watcher.js",
+    "length=4 front=3 turn=1 mirroredViews=true",
+    "length=4 front=1 dof=Four rules=watcher.js",
 ])
 def test_same_observations_as_the_training(start_server, tmp_path, line):
     # A sight that depends on what each unit has just done
@@ -46,7 +48,9 @@ def test_same_observations_as_the_training(start_server, tmp_path, line):
                 break
             for player, (seat, observer) in enumerate(zip(seats, observers)):
                 units = [unit for unit in seat.state["visibleUnits"] if unit["isFriendly"]]
-                observations = [observer.observe(unit) for unit in units]
+                # Without the option "front", the training does not send the directions
+                size = batch.description["observationSize"]
+                observations = [observer.observe(unit)[:size] for unit in units]
                 expected = batch.state.observations[batch.state.players == player].tolist()
                 assert sorted(observations) == sorted(expected)
                 compared += len(units)

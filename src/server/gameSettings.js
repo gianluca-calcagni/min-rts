@@ -33,6 +33,9 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         "pattern":       { kind: "Choice",  defaultText: "Kaleido", choices: Object.keys( Game.Pattern ), help: "Where the neutral units are" },
         "carvings":      { kind: "Number",  defaultText: "1",       min: 1, max: 6, help: "How many times the pattern Kaleido carves some symmetric holes out of the map. The more they are, the more corridors there are" },
         "unknownHoles":  { kind: "Toggle",  defaultText: "true",    help: "The holes are unknown until somebody sees them" },
+        "majority":      { kind: "Toggle",  defaultText: String( Round.DEFAULT_TUNING.majority ),    help: "A unit is captured if its attackers are more than its defenders and the rival attackers together. If false, it is captured only if nobody defends it and nobody else attacks it" },
+        "front":         { kind: "Choice",  defaultText: String( Round.DEFAULT_TUNING.front ), choices: [ "6", "5", "3", "1" ], help: "How many of the cells around a unit are in front of it. A unit can step only into those, and it must spend a round to turn towards the others. With 6 the units have no direction" },
+        "turn":          { kind: "Number",  defaultText: String( Round.DEFAULT_TUNING.turn ), min: 1, max: 3, help: "How much a unit can turn in one round, in sixths of a circle. With 3 it can turn towards any direction at once" },
         "mirroredViews": { kind: "Toggle",  defaultText: "false",   help: "Each player has a 50% chance to see the map mirrored" },
         "seed":          { kind: "Number",  defaultText: "",        min: 0, max: 0x7FFFFFFF, help: "Start of the random numbers: the same seed always gives the same map. Empty means random" },
         "speed":         { kind: "Number",  defaultText: "",        min: 0, max: 3600000, help: "Milliseconds between two rounds, 0 means as fast as possible. Empty means that the players start on pause" },
@@ -147,6 +150,9 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         }
         return changes;
     }
+    getTuning() { // Gets the options of the rules, in the same format as Round.DEFAULT_TUNING //
+        return { majority: this.isOn( "majority" ), front: this.getNumber( "front" ), turn: this.getNumber( "turn" ) };
+    }
     getGameConfig() { // Gets what is needed to start a game with these options //
         let names = this.getList( "names" );
         let cheats = {};
@@ -164,6 +170,7 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
             resourcePattern: this.get( "pattern" ),
             carvings: this.getNumber( "carvings" ),
             unknownHoles: this.isOn( "unknownHoles" ),
+            tuning: this.getTuning(),
             mirroredViews: this.isOn( "mirroredViews" ),
             seed: seed === null ? Math.floor( Math.random() * 0x7FFFFFFF ) : seed,
             speed: this.getNumber( "speed" ),

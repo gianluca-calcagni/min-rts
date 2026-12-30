@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 
 class ActorCritic(nn.Module):
-    """Input(140) → 128 → 128 → [policy(7), value(1)]. The value is useful during the training only."""
+    """Input(140, or 254 with the directions) → 128 → 128 → [policy(7), value(1)]. The value is useful during the training only."""
 
     def __init__(self, input_size: int = 140, hidden_size: int = 128, num_actions: int = 7):
         super().__init__()
@@ -37,7 +37,9 @@ class ActorCritic(nn.Module):
     def act(self, observations, deterministic: bool = False):
         """Choose one action for each observation (an array of numbers).
         Returns three arrays: actions, logarithms of their probabilities, and values."""
-        log_probs, values = self.forward(torch.as_tensor(observations, dtype=torch.float32))
+        # A model that has never seen the directions ignores them: they are the last numbers
+        observations = torch.as_tensor(observations, dtype=torch.float32)[..., :self.fc1.in_features]
+        log_probs, values = self.forward(observations)
         if deterministic:
             actions = log_probs.argmax(dim=-1)
         else:

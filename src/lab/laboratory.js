@@ -70,10 +70,12 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
     // INSTANCE PROPERTIES //
     #map;             // the Map, with its holes
     #neutralPlayerId; // ID of the neutral player
+    #front;           // number of cells in front of each unit
 
     // STATIC PROPERTIES //
     static Tactic = Object.freeze({
         "Pincer":     "Pincer",     /* a unit was captured while it was stepping away, because a friend of its attacker was closing its way out */
+        "Flank":      "Flank",      /* a unit was captured by somebody who was not in front of it, so it could not attack back */
         "Pin":        "Pin",        /* a unit was captured although a friend was defending it, because the defender was attacked too */
         "Breach":     "Breach",     /* a unit was captured although a friend was defending it, and nobody was attacking the defender */
         "Defence":    "Defence",    /* a unit was attacked, but a friend defended it */
@@ -86,6 +88,7 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
         let map = this.#map = new Map( header.config.length, header.config.shape, header.config.degreesOfFreedom );
         for ( let cellId in map.cells ) map.cells[ cellId ].isHole = false;
         header.holeCells.forEach( function( coords ) { map.getCell( coords[ 0 ], coords[ 1 ] ).isHole = true; } );
+        this.#front = header.config.front ?? Round.DEFAULT_TUNING.front; /* the older recordings do not mention it */
         this.#neutralPlayerId = header.players[ header.players.length - 1 ].id;
     }
 
@@ -96,6 +99,15 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
     }
 
     // METHODS //
+    #isFlanked( unit, attackers ) { // Checks if some attacker is not in front of a unit. The arguments are records of units, before the round //
+        console.assert( unit && attackers, "Null argument found on method", this, unit, attackers );
+        if ( !unit.direction ) return false;
+        let cell = this.#map.getCell( unit.x, unit.y );
+        return attackers.some( function( attacker ) {
+            let direction = new Step( cell, this.#map.getCell( attacker.x, attacker.y ) ).direction;
+            return 2*Math.abs( mathMod( orderedDirValues.indexOf( direction ) - orderedDirValues.indexOf( unit.direction ), 6, -2 ) ) > this.#front;
+        }, this );
+    }
     find( previousUnits, roundRecord ) { // Gets { captures, tactics } of a round. The arguments are the units before the round, and the line of the recording //
         console.assert( previousUnits && roundRecord, "Null argument found on method", this, previousUnits, roundRecord );
         /* What a unit wanted to do matters more than the reason why it could not, so that this works with any rules */
@@ -107,6 +119,7 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
             /* The older recordings do not know what the captured units wanted to do. In such a case their target is unknown */
             let unit = previousIdToUnit[ intent.unitId ];
             let ownIntent = intent.ownIntent || ( unit.playerId === newOwners[ unit.id ] ? intent : null );
+            if ( ownIntent && ownIntent.denyReason === Intent.DenyReason.Turning ) ownIntent = { toX: unit.x, toY: unit.y }; // it had no effect on the others, as if it was holding //
             return { unitId: unit.id, playerId: unit.playerId, from: [ unit.x, unit.y ].toString(), to: ownIntent ? [ ownIntent.toX, ownIntent.toY ].toString() : null };
         } );
         let unitIdToIntent = {}, targetToIntents = {};
@@ -128,6 +141,7 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
                 captures.push( { unitId: unit.id, playerId: unit.playerId, isNeutral: intent.playerId === finder.#neutralPlayerId } );
                 let isLeaving = intent.to && intent.from !== intent.to && !previousCells.has( intent.to );
                 if ( isLeaving && targetToIntents[ intent.to ].some( function( other ) { return other.playerId === unit.playerId; } ) ) add( TacticFinder.Tactic.Pincer, unit.playerId );
+                if ( finder.#isFlanked( previousIdToUnit[ unit.id ], getAttackers( intent ).filter( function( other ) { return other.playerId === unit.playerId; } ).map( function( other ) { return previousIdToUnit[ other.unitId ]; } ) ) ) add( TacticFinder.Tactic.Flank, unit.playerId );
                 let defenders = getDefenders( intent );
                 let areAllPinned = defenders.every( function( defender ) { return getAttackers( defender ).length > 0; } );
                 if ( defenders.length > 0 ) add( areAllPinned ? TacticFinder.Tactic.Pin : TacticFinder.Tactic.Breach, unit.playerId );
@@ -155,20 +169,20 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
     });
 
     // FUNCTIONS //
-    static run( rules ) { // Gets a map from question to answer //
+    static run( rules, tuning = {} ) { // Gets a map from question to answer //
         console.assert( rules, "Null argument found on function", rules );
         let answers = {};
         for ( let name in FairnessCheck.Change ) {
             let change = FairnessCheck.Change[ name ];
             let failuresNumber = 0;
             for ( let seed = 1; seed <= FairnessCheck.GAMES_NUMBER; ++seed ) {
-                if ( !FairnessCheck.#isGameFair( rules, change, seed ) ) ++failuresNumber;
+                if ( !FairnessCheck.#isGameFair( rules, tuning, change, seed ) ) ++failuresNumber;
             }
             answers[ change.question ] = failuresNumber === 0 ? "yes" : "NO, in " + failuresNumber + " games out of " + FairnessCheck.GAMES_NUMBER;
         }
         return answers;
     }
-    static #isGameFair( rules, { sort, getSeat, getCoords }, seed ) { // Plays the same game twice, the second time with a change, and compares the two after each round //
+    static #isGameFair( rules, tuning, { sort, getSeat, getCoords }, seed ) { // Plays the same game twice, the second time with a change, and compares the two after each round //
         console.assert( rules && Number.isInteger(seed), "Invalid argument found on function", rules, seed );
         /* This shape has no special direction, not even when somebody crosses its edges. A hexagon is different from its mirror image instead */
         let rng = new SeededRandom( seed );
@@ -185,7 +199,7 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
         units.forEach( function( unit ) { unit.changedCell = change( unit.cell ); unit.changedSeat = getSeat ? getSeat( unit.seat ) : unit.seat; } );
         function createGame( holeCells, unitRecords, gameSeed ) {
             Gamer.counter = 0; // the IDs of the players depend on their seats only
-            let game = new Game( [ "A", "B", "C" ].map( function( name ) { return new Gamer( name ); } ), createMap(), Game.Pattern.Empty, gameSeed, rules );
+            let game = new Game( [ "A", "B", "C" ].map( function( name ) { return new Gamer( name ); } ), createMap(), Game.Pattern.Empty, gameSeed, rules, 1, tuning );
             game.setPosition( { holeCells: holeCells, units: unitRecords } );
             game.playNextRound();
             return game;
@@ -220,12 +234,14 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
 class Laboratory { // Tries some rules //
     // INSTANCE PROPERTIES //
     rules;           // list of Rule
+    tuning;          // see Round.tuning
     #createRecorder; // function that gets the recorder of a game from its name, or null if there is nothing to record
 
     // CONSTRUCTOR //
-    constructor( rules, createRecorder = function() { return null; } ) {
+    constructor( rules, createRecorder = function() { return null; }, tuning = {} ) {
         console.assert( rules && createRecorder, "Null argument found on constructor", rules, createRecorder );
         this.rules = rules;
+        this.tuning = tuning;
         this.#createRecorder = createRecorder;
     }
 
@@ -258,7 +274,7 @@ class Laboratory { // Tries some rules //
         console.assert( name && players && maxRounds > 0 && config, "Invalid argument found on method", this, name, players, maxRounds, config );
         let controller = new ServerController( function() {}, this.#createRecorder( name ) );
         controller.startGame( {
-            unknownHoles: false, ...config, rules: this.rules,
+            unknownHoles: false, ...config, rules: this.rules, tuning: this.tuning,
             players: players.map( function( player ) { return { name: player.name + " (" + player.plan + ")", type: teamPlans[ player.plan ] ? Gamer.Type.External : player.plan }; } )
         } );
         let game = controller.game;

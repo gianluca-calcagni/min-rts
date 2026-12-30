@@ -99,7 +99,7 @@
                         When you step onto the cell of a piece that is not yours, and it doesn't move away, that piece is captured and switches to your side.
                     </p>
                     <p>
-                        <strong>Attack with at least two pieces</strong>: select them all, then right-click the same target. A single enemy can stop one attacker, by attacking it back, but the other one still captures.
+                        <strong>Attack with at least two pieces</strong>: select them all, then right-click the same target. A single enemy can stop one attacker, by attacking it back, but the other one still captures. If the target has defenders, bring more attackers than them.
                     </p>
                     <figure class="instructions-gif">
                         <img src="assets/gifs/capture-enemy.gif" alt="A light-blue piece follows an orange one that runs away, reaches it, and turns it light blue" loading="lazy" />
@@ -117,6 +117,7 @@
                         <li><strong>Trail of light</strong>: it moved, and the trail starts from where it was</li>
                         <li><strong>Green arc</strong>: it captured the piece on that side. If the arc is dimmer, it defended a friend instead</li>
                         <li><strong>Small grey wall</strong>: it was stopped on that side</li>
+                        <li><strong>White light on the rim</strong>: where it looks. You see it only if the pieces have a direction (option <code>front</code>)</li>
                         <li><strong>Thin ring</strong>: it has just changed owner. The ring has the colour of the previous one, and it is dark if the piece was neutral</li>
                     </ul>
                     <p>
@@ -144,15 +145,16 @@
                         <li>Select a friendly piece that's safe</li>
                         <li>Right-click on the friendly piece you want to defend (the one being chased)</li>
                         <li>Your selected piece will march toward it each round</li>
-                        <li>If an enemy moves onto your hunted piece before you arrive, your defending piece cannot reach it in time — it's too late</li>
-                        <li>But if you reach your hunted piece first, the collision blocks the enemy, and both your pieces survive</li>
+                        <li>As soon as it's next to the hunted piece, it steps into it at each round, and it blocks one attacker</li>
+                        <li>Against more attackers you need more defenders: a piece is captured only if its attackers are <strong>more</strong> than its defenders. The attackers of two different players don't add up, they hinder each other</li>
                     </ol>
                     <p>
                         Defending is your main counter to enemy capture attempts. A piece with a defender is much harder to catch because you need to either:
                     </p>
                     <ul class="instructions-nested-list">
                         <li>Attack the hunted piece before the defender arrives</li>
-                        <li>Attack the defender instead and accept losing your own pieces</li>
+                        <li>Attack it with more pieces than its defenders</li>
+                        <li>Attack the defender too: if it's captured, it doesn't defend anymore</li>
                         <li>Find a different target</li>
                     </ul>
                     <p>
@@ -311,6 +313,8 @@
                         <tr><td><code>pattern</code></td><td>How neutral pieces are scattered. <code>Kaleido</code> has the same symmetric layout as <code>Snowflake</code>, plus a random symmetric hole pattern carved out of the map.</td></tr>
                         <tr><td><code>carvings</code></td><td>How many times <code>Kaleido</code> carves its holes. The higher it is, the more the map looks like a set of rooms joined by narrow passages.</td></tr>
                         <tr><td><code>unknownHoles</code></td><td>The holes are hidden in the fog until one of your pieces sees them.</td></tr>
+                        <tr><td><code>majority</code></td><td>A piece is captured if its attackers are more than its defenders. If you turn it off, a single defender stops any number of attackers.</td></tr>
+                        <tr><td><code>front</code>, <code>turn</code></td><td>Give a direction to the pieces. With <code>front=3</code> a piece can step, attack and defend only towards the three cells in front of it, where its white light is. To go anywhere else it must spend a round to turn. <code>turn</code> is how much it can turn in one round, in sixths of a circle.</td></tr>
                         <tr><td><code>mirroredViews</code></td><td>Each player may see the map mirrored, by chance.</td></tr>
                         <tr><td><code>seed</code></td><td>The same seed and options always give the same map, pieces and opponents.</td></tr>
                         <tr><td><code>speed</code></td><td>Milliseconds per round. If set, the game starts running automatically.</td></tr>

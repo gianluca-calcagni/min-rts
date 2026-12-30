@@ -342,6 +342,7 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     currentCell; // the cell currently occupied by this unit
     currentIntent; // the current intent of this unit, or null if it has been processed already
     sight; // number of steps that this unit can see
+    direction = null; // where this unit looks: a Step.Direction, or null if it has never chosen any
     revealedCells = []; // list of the cells that this unit knows only because somebody there has just stopped it
 
     // CONSTRUCTOR //
@@ -367,13 +368,14 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     }
     #getRevealedCells( round, targetCell ) { // Gets the cells of whoever has stopped this unit, if they are out of its sight //
         console.assert( round && targetCell, "Null argument found on method", this, round, targetCell );
-        /* They are at most two steps away, so with a longer sight there is nothing to add */
-        if ( this.sight >= 2 ) return [];
+        /* They are at most two steps away, so with a longer sight there is nothing to add. Whoever is turning has not been stopped by anybody */
+        if ( this.sight >= 2 || round.intents[ this.id ].denyReason === Intent.DenyReason.Turning ) return [];
 
         /* FAIRNESS: a player knows who has stopped its units, whatever the sight is. It is whoever is in the targeted cell, or whoever else wanted that cell if it is empty. If this unit
-        was attacking, it is also any other player that wanted the same target. ZERO-KNOWLEDGE: whoever was captured or was going around in a circle had no effect on this unit, so it stays unknown */
+        was attacking, it is also any other player that wanted the same target. ZERO-KNOWLEDGE: whoever was captured, was turning, or was going around in a circle had no effect on this unit, so it stays unknown */
         let thisUnit = this;
         let blockers = round.intents[ this.id ].denyReason === Intent.DenyReason.CircularLoop ? [] : round.getIntentsTowards( targetCell ).filter( function( intent ) {
+            if ( intent.denyReason === Intent.DenyReason.Turning ) return false;
             if ( !targetCell.currentUnit ) return true;
             return intent.unit.currentPlayer !== thisUnit.currentPlayer && !round.conversions[ intent.unit.id ] && intent.denyReason !== Intent.DenyReason.CircularLoop;
         } );
@@ -387,6 +389,20 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     }
     getVisibleHoles() { // Gets an array containing all the holes that this unit can see //
         return this.currentCell.getVisibleHoles( this.sight );
+    }
+    getTurnsTowards( cell ) { // Gets how many sextants this unit should turn to look at an adjacent cell, from -2 to 3. They are positive in clockwise order //
+        console.assert( cell && cell !== this.currentCell, "Invalid argument found on method", this, cell );
+        if ( !this.direction ) return 0;
+        let wantedDirection = new Step( this.currentCell, cell ).direction;
+        return mathMod( orderedDirValues.indexOf( wantedDirection ) - orderedDirValues.indexOf( this.direction ), 6, -2 );
+    }
+    isInFront( cell ) { // Checks if an adjacent cell is in front of this unit. How many cells are in front is an option of the game //
+        console.assert( cell, "Null argument found on method", this, cell );
+        return 2*Math.abs( this.getTurnsTowards( cell ) ) <= this.parentGame.tuning.front;
+    }
+    turn( turnsNumber ) { // Turns this unit by some sextants, positive in clockwise order //
+        console.assert( this.direction && Number.isInteger(turnsNumber), "Invalid argument found on method", this, turnsNumber );
+        this.direction = rotateDirection( this.direction, turnsNumber );
     }
     setTargetIntent( cell ) { // Sets an intent on this unit to target a cell. Any previous intent on this unit for the current round is overwritten //
         console.assert( cell, "Null argument found on method", this, cell );
@@ -457,14 +473,23 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
 class Round { // Represents one unit of time, during which all the units act at the same time //
     // INSTANCE PROPERTIES //
     roundNumber; // number of this round
+    tuning; // the options of the rules, chosen by the host. See Round.DEFAULT_TUNING
     intents = {}; // map from unit ID to intent. It encloses all the intents that belong to this round
     conversions = {}; // map from unit ID to the intent of its attacker. It encloses all the units converted during this round
     #cellIdToIntents = null; // map from cell ID to the list of the intents that target it. It is calculated only once, at the end of the round
 
+    // STATIC PROPERTIES //
+    static DEFAULT_TUNING = Object.freeze({ // The rules in rules.js can be tuned by changing these numbers. What they mean is described in GameSettings.Option
+        "majority": true, /* if false, all the orders of execution must agree */
+        "front":    6,    /* number of cells in front of each unit: 1, 3, 5, or all of them */
+        "turn":     3     /* number of sextants that a unit can turn in one round, from 1 to 3 */
+    });
+
     // CONSTRUCTOR //
-    constructor( roundNumber ) {
+    constructor( roundNumber, tuning = {} ) {
         console.assert( Number.isInteger(roundNumber), "Null argument found on constructor", roundNumber );
         this.roundNumber = roundNumber;
+        this.tuning = { ...Round.DEFAULT_TUNING, ...tuning };
     }
 
     // METHODS //
@@ -517,11 +542,12 @@ class Rule { // A rule decides the outcome of some of the intents of a round. Th
         Rule.check( rules );
         return rules;
     }
-    static check( rules ) { // Plays a few small games with random orders. If the rules leave something undecided, it throws an error //
+    static check( rules ) { // Plays a few small games with random orders and different options. If the rules leave something undecided, it throws an error //
         console.assert( rules, "Null argument found on function", rules );
-        for ( let seed = 1; seed <= 5; ++seed ) {
+        let tunings = [ {}, { majority: false }, { front: 5, turn: 2 }, { front: 3 }, { front: 3, turn: 1, majority: false }, { front: 1 } ];
+        for ( let seed = 1; seed <= 6; ++seed ) {
             let gamers = [ new Gamer( "P1", Gamer.Type.Passive ), new Gamer( "P2", Gamer.Type.Passive ), new Gamer( "P3", Gamer.Type.Passive ) ];
-            let game = new Game( gamers, new Map( 4 ), Game.Pattern.Uniform, seed, rules );
+            let game = new Game( gamers, new Map( 4 ), Game.Pattern.Uniform, seed, rules, 1, tunings[ seed - 1 ] );
             game.playNextRound();
             for ( let i = 0; i < 40; ++i ) {
                 for ( let unitId in game.units ) {
@@ -621,6 +647,7 @@ class Intent { // An intent represents an objective that the player assigned to 
         "MovementBlock":          "MovementBlock",         /* this intent of movement is blocked by some other unit */
         "MovementHole":           "MovementHole",          /* this intent of movement is blocked by a hole in the board */
         "ConversionBlock":        "ConversionBlock",       /* this intent of conversion is deflected by some other unit */
+        "Turning":                "Turning",               /* the unit was not looking there, so it has spent the round to turn */
         "UnforeseenConsequences": "UnforeseenConsequences" /* this intent was denied due to unforeseen consequences */
     });
     static Action = Object.freeze({
@@ -806,6 +833,7 @@ class Game { // Represents one game: its map, its players, and all the units //
     carvings; // number of cells that the pattern "Kaleido" turns into holes, each one together with all its symmetric cells
     rules; // list of the Rule that resolve each round, and of the Sight of the units
     sight; // the Sight, which is one of the rules
+    tuning; // see Round.tuning
     #currentRound; // current round of this game. Rounds are used as the unit of measure of time
     lastRound; // the last round that was completed, together with all its intents
     status = Game.Status.Active; // status of this game
@@ -836,13 +864,14 @@ class Game { // Represents one game: its map, its players, and all the units //
     });
 
     // CONSTRUCTOR //
-    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined, rules = gameRules /* see rules.js */, carvings = 1 ) {
+    constructor( playerArray = [], map = new Map(), resourcePattern = Game.Pattern.Kaleido, seed = undefined, rules = gameRules /* see rules.js */, carvings = 1, tuning = {} ) {
         this.map = map;
         this.resourcePattern = resourcePattern;
         this.carvings = carvings;
+        this.tuning = { ...Round.DEFAULT_TUNING, ...tuning };
         this.setRules( rules );
         this.rng = new SeededRandom( seed !== undefined ? seed : Date.now() );
-        this.#currentRound = new Round( this.roundCounter );
+        this.#currentRound = new Round( this.roundCounter, this.tuning );
 
         // Add the players to the game //
         let thisGame = this;
@@ -1034,7 +1063,9 @@ class Game { // Represents one game: its map, its players, and all the units //
             let player = this.players[ unitRecord.playerId ];
             if ( !player ) throw new Error( "There is no player " + unitRecord.playerId );
             if ( cell.isHole || cell.currentUnit ) throw new Error( "The cell " + cell.id + " is not free" );
+            if ( unitRecord.direction && !orderedDirValues.includes( unitRecord.direction ) ) throw new Error( "There is no direction " + unitRecord.direction );
             let unit = new Unit( this, player, cell );
+            unit.direction = unitRecord.direction || null;
             player.addUnit( unit );
             this.units[ unit.id ] = unit;
         }, this );
@@ -1099,7 +1130,7 @@ class Game { // Represents one game: its map, its players, and all the units //
         // Set the next round //
         ++this.roundCounter;
         this.lastRound = this.#currentRound;
-        this.#currentRound = new Round( this.roundCounter );
+        this.#currentRound = new Round( this.roundCounter, this.tuning );
 
         // All the units hold, unless they receive some command before the next round //
         for ( let playerId in this.players ) {

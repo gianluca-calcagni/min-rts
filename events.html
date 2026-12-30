@@ -98,9 +98,21 @@
                     </div>
                     <div>
                         <h3>A unit defends the next one <code>Defended</code></h3>
-                        <p><strong>When:</strong> the unit targeted a friend while another player was attacking it. The attack fails, however many attackers there are, unless the defender is captured in the same round. Without any attack there is nothing to defend from, so the unit is just <a href="#denied-target">denied</a>.</p>
+                        <p><strong>When:</strong> the unit targeted a friend while another player was attacking it. The attack fails if the attackers of each player are not more than everybody else who wants the same unit. With the option <code>majority=false</code> it fails however many attackers there are. A defender that is captured in the same round does not count. Without any attack there is nothing to defend from, so the unit is just <a href="#denied-target">denied</a>.</p>
                         <p><strong>What you see:</strong> the defender bumps towards its friend. The green arc between them is dimmer than the one of a capture.</p>
                         <p class="events-classes"><code>anim-bump-&lt;dir&gt;</code> <code>outcome-defended</code> <code>toward-&lt;dir&gt;</code></p>
+                    </div>
+                </article>
+
+                <article class="events-item" id="turned">
+                    <div class="events-pictures">
+                        <img src="assets/events/turned.gif" alt="A light-blue piece looks to the left, but it wants to go to the right. In the first round the white light on its rim goes to the right side, in the second one the piece moves" loading="lazy" />
+                    </div>
+                    <div>
+                        <h3>A unit turns <code>Turned</code></h3>
+                        <p><strong>When:</strong> the unit targeted a cell that was not in front of it, so it spent the round to turn. It happens only if the option <code>front</code> is less than 6. In that round it neither attacks, nor defends, nor blocks anybody.</p>
+                        <p><strong>What you see:</strong> the white light on the rim shows where the piece looks. There is no other sign, because nothing stopped it.</p>
+                        <p class="events-classes"><code>facing-&lt;dir&gt;</code></p>
                     </div>
                 </article>
 
@@ -122,7 +134,7 @@
                     </div>
                     <div>
                         <h3>A unit is denied, because the next cell stays occupied <code>DeniedBlock</code></h3>
-                        <p><strong>When:</strong> the unit targeted another unit, but nothing came out of it: two players attacked the same unit, or somebody defended it, or it was a friend that nobody was attacking.</p>
+                        <p><strong>When:</strong> the unit targeted another unit, but nothing came out of it: there were too many defenders or rival attackers, or it was a friend that nobody was attacking, or that could not be saved.</p>
                         <p><strong>What you see:</strong> the piece bumps, and a small grey wall appears in front of it.</p>
                         <p class="events-classes"><code>anim-bump-&lt;dir&gt;</code> <code>outcome-stopped</code> <code>toward-&lt;dir&gt;</code></p>
                     </div>

@@ -36,7 +36,8 @@ class Observer:
                                   if unit["isFriendly"] and (event := self._events.get(unit["unitId"]))}
 
     def observe(self, unit: dict) -> list:
-        """What one of the friendly units knows: 140 numbers, either 0 or 1."""
+        """What one of the friendly units knows: 254 numbers, either 0 or 1. A model that has never
+        seen the directions, which are the last 114, ignores them."""
         x, y = unit["x"], unit["y"]
         near = [self._get_cell(x + dx, y + dy) for dx, dy in STEPS]
         far = [self._get_cell(x + dx, y + dy) for dx, dy in _FAR]
@@ -78,6 +79,11 @@ class Observer:
         last_direction = event["direction"] if event else None
         numbers.append(last_direction not in DIRECTIONS)
         numbers += [direction == last_direction for direction in DIRECTIONS]
+
+        # Six more numbers for each cell: where the unit in sight is looking, if it has a direction
+        for cell in [(x, y)] + near + far:
+            other = self._units.get(cell) if cell in visible else None
+            numbers += [bool(other) and direction == other.get("direction") for direction in DIRECTIONS]
         return [int(number) for number in numbers]
 
     def get_command(self, unit: dict, action: int) -> dict:

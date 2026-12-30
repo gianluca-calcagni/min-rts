@@ -54,7 +54,7 @@ class ServerController { // Manages one game. It does not know who is connected:
         // Create the game (with optional seed for deterministic PRNG) //
         let resourcePattern = position ? Game.Pattern.Empty : config.resourcePattern || Game.Pattern.Kaleido;
         let seed = config.seed;
-        this.game = new Game( gamers, map, resourcePattern, seed, config.rules, config.carvings );
+        this.game = new Game( gamers, map, resourcePattern, seed, config.rules, config.carvings, config.tuning );
         if ( position ) this.game.setPosition( position );
         if ( config.mirroredViews ) this.game.mirrorPlayers();
         this.gameId = config.gameId || generateUUID();
@@ -372,6 +372,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                 carvings: game.carvings,
                 seed: this.seed,
                 unknownHoles: this.unknownHoles,
+                ...game.tuning,
                 rules: Rule.getFingerprint( game.rules )
             },
             players: players,
@@ -391,6 +392,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                 playerId: u.currentPlayer.id
             };
             /* Most of the units have the default sight, so only the others mention it */
+            if ( u.direction ) unitRecord.direction = u.direction;
             if ( u.sight !== DEFAULT_SIGHT ) unitRecord.sight = u.sight;
             if ( u.revealedCells.length > 0 ) unitRecord.revealedCells = u.revealedCells.map( function( cell ) { return [ cell.x, cell.y ]; } );
             units.push( unitRecord );
@@ -516,6 +518,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                     y: localCoords[1],
                     isFriendly: isFriendly,
                     faction: swapFactionForRecipient( unit.currentPlayer.faction, gamer.faction ),
+                    direction: toLocalDir( unit.direction ),
                     currentIntentDirection: toLocalDir( intentDirection ),
                     ...ownSight
                 });

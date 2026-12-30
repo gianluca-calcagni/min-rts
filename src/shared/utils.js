@@ -354,6 +354,7 @@ class GameEvent { // Represents what happened to one unit during one round. Even
         "Defended":    "Defended",    /* the unit stayed in its cell and defended a friendly unit */
         "Captured":    "Captured",    /* the unit stayed in its cell and converted another unit */
         "Converted":   "Converted",   /* the unit was converted to another player */
+        "Turned":      "Turned",      /* the unit stayed in its cell, because it had to turn before going where it wanted */
         "DeniedLoop":  "DeniedLoop",  /* the unit was denied because its intent was part of a loop */
         "DeniedHole":  "DeniedHole",  /* the unit was denied because it targeted a hole */
         "DeniedBlock": "DeniedBlock"  /* the unit was denied because it was blocked by some other unit */
@@ -439,6 +440,8 @@ class GameEvent { // Represents what happened to one unit during one round. Even
             return GameEvent.Type.Converted;
         } else if ( intent.outcome === "Denied" ) {
             switch( intent.denyReason ) {
+                case "Turning":
+                    return GameEvent.Type.Turned;
                 case "CircularLoop":
                     return GameEvent.Type.DeniedLoop;
                 case "MovementHole":

@@ -11,6 +11,7 @@ class Piece { // Client-side representation of a visible unit, built from RoundR
     y; // coordinate Y of the cell where this piece is
     isFriendly; // true if (and only if) this piece belongs to this player
     faction; // owner of this piece as seen by this player: a Faction value. This player's own pieces are always Faction.Self
+    direction; // where this piece looks, or null if it has no direction
     currentIntentDirection; // direction of an enemy intent, sent by the server only in case of the cheat ShowIntents
     nextDirection = null;   // direction of the next step of a friendly piece, according to its standing order. Null if it will hold
 
@@ -22,6 +23,7 @@ class Piece { // Client-side representation of a visible unit, built from RoundR
         this.y = data.y;
         this.isFriendly = data.isFriendly;
         this.faction = data.faction;
+        this.direction = data.direction;
         this.currentIntentDirection = data.currentIntentDirection;
     }
 }
@@ -723,6 +725,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
 
                         // The faction decides the look of the piece, while is-friendly decides if it can be selected //
                         setFactionClass( unitElement, piece.faction );
+                        setFacing( unitElement, piece.direction );
                         unitElement.classList.toggle( "is-friendly", piece.isFriendly );
                     }
 

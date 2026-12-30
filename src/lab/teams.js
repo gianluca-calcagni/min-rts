@@ -45,6 +45,10 @@ class Team { // What a scripted player knows: it shares what all its units see, 
             if ( unit && this.isRival( unit ) ) this.knownRivals.set( unit.currentCell, unit );
         }
     }
+    isInSight( cell ) { // Checks if some unit of this team is seeing a cell now //
+        console.assert( cell, "Null argument found on method", this, cell );
+        return this.#lastSights[ cell.id ] === this.game.roundCounter;
+    }
     getDistance( from, to ) { // Gets the number of steps between two cells, by walking around the holes. It is infinite if there is no way //
         console.assert( from && to, "Null argument found on method", this, from, to );
         if ( !this.#distances[ to.id ] ) this.#distances[ to.id ] = Team.getDistances( to, [] );
@@ -68,7 +72,7 @@ class Team { // What a scripted player knows: it shares what all its units see, 
         let distance = this.getDistance( unit.currentCell, targetCell );
         return this.getBest( Team.getFreeCells( unit.currentCell ).filter( function( cell ) {
             return !cell.currentUnit && !takenCells.has( cell ) && team.getDistance( cell, targetCell ) <= distance;
-        } ), function( cell ) { return -team.getDistance( cell, targetCell ); } );
+        } ), function( cell ) { return -team.getDistance( cell, targetCell ) - ( unit.isInFront( cell ) ? 0 : 0.1 ); } );
     }
     getUnexploredCell( unit, takenCells ) { // Gets the closest cell among those that nobody has seen for the longest time //
         console.assert( unit && takenCells, "Null argument found on method", this, unit, takenCells );
@@ -109,7 +113,11 @@ const teamPlans = Object.freeze({ // What a scripted team can do. Each plan is a
             let rivals = unit.getVisibleCells().filter( function( cell ) { return cell.currentUnit && team.isRival( cell.currentUnit ); } );
             if ( rivals.length === 0 ) continue;
             orders.set( unit, team.getBest( [ unit.currentCell, ...Team.getFreeCells( unit.currentCell ).filter( function( cell ) { return !cell.currentUnit; } ) ], function( cell ) {
-                return Math.min( ...rivals.map( function( rival ) { return team.getDistance( cell, rival ); } ) ) + 0.1*Team.getFreeCells( cell ).length;
+                /* Whoever must turn stays where it is. Next to a rival, that is worse than any step */
+                let nextCell = cell === unit.currentCell || unit.isInFront( cell ) ? cell : unit.currentCell;
+                function getSafety( cell ) { return Math.min( ...rivals.map( function( rival ) { return team.getDistance( cell, rival ); } ) ) + 0.1*Team.getFreeCells( cell ).length; }
+                if ( !unit.direction ) return getSafety( cell );
+                return getSafety( nextCell ) + 0.01*getSafety( cell ) - ( nextCell === unit.currentCell && getSafety( nextCell ) < 2 ? 1 : 0 );
             } ) );
         }
         return orders;
@@ -143,12 +151,15 @@ const teamPlans = Object.freeze({ // What a scripted team can do. Each plan is a
         for ( let cell of group ) {
             group.push( ...cell.getAdjacentCells().filter( function( cell ) { return team.knownRivals.has( cell ) && !group.includes( cell ); } ) );
         }
-        let exits = new Set( group.flatMap( Team.getFreeCells ).filter( function( cell ) { return !cell.currentUnit; } ) );
+        /* A rival in sight can leave only through the cells in front of it */
+        let exits = new Set( group.flatMap( function( rivalCell ) {
+            return Team.getFreeCells( rivalCell ).filter( function( cell ) { return !cell.currentUnit && ( !team.isInSight( rivalCell ) || team.knownRivals.get( rivalCell ).isInFront( cell ) ); } );
+        } ) );
         function countExits( unit ) { return Team.getFreeCells( unit.currentCell ).filter( function( cell ) { return exits.has( cell ); } ).length; }
 
         // Each rival is attacked by whoever could close the fewest exits //
         for ( let cell of group ) {
-            let attacker = team.getBest( [ ...freeUnits ].filter( function( unit ) { return unit.currentCell.getAdjacentCells().includes( cell ); } ), function( unit ) { return -countExits( unit ); } );
+            let attacker = team.getBest( [ ...freeUnits ].filter( function( unit ) { return unit.currentCell.getAdjacentCells().includes( cell ); } ), function( unit ) { return -countExits( unit ) - ( unit.isInFront( cell ) ? 0 : 10 ); } );
             if ( attacker ) order( attacker, cell );
         }
 
@@ -158,7 +169,7 @@ const teamPlans = Object.freeze({ // What a scripted team can do. Each plan is a
             return { cell: cell, value: team.rng.next() + attackers.reduce( function( sum, unit ) { return sum + cell.distanceFrom( unit.currentCell ); }, 0 ) };
         } ).sort( function( a, b ) { return b.value - a.value; } );
         for ( let { cell } of sortedExits ) {
-            let blocker = team.getBest( [ ...freeUnits ].filter( function( unit ) { return unit.currentCell.getAdjacentCells().includes( cell ); } ), function( unit ) { return -countExits( unit ); } );
+            let blocker = team.getBest( [ ...freeUnits ].filter( function( unit ) { return unit.currentCell.getAdjacentCells().includes( cell ); } ), function( unit ) { return -countExits( unit ) - ( unit.isInFront( cell ) ? 0 : 10 ); } );
             if ( blocker ) order( blocker, cell );
         }
 

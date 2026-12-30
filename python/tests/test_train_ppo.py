@@ -19,6 +19,10 @@ def test_actions_of_the_network():
     assert set(actions) <= set(range(7)) and (log_probs < 0).all()
     assert (model.act(observations, True)[0] == model.act(observations, True)[0]).all()
 
+    # A model that has never seen the directions ignores them, because they are the last numbers
+    longer_observations = np.concatenate([observations, np.ones((50, 114), dtype=int)], axis=1)
+    assert (model.act(longer_observations, True)[0] == model.act(observations, True)[0]).all()
+
 
 def test_update_prefers_what_went_well():
     """Artificial numbers: the action 3 is always good, and all the others are bad."""

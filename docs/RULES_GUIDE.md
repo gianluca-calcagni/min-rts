@@ -25,10 +25,12 @@ You need Node.js and no other package. If it is not installed, see "What to inst
 - What a step means depends on who is in the target cell: nobody (**move**), a unit of somebody else (**attack**, to capture it), or a friend (**defence**).
 - A player loses with no units left, and wins when it owns all of them.
 
-The standard rules follow **the any-order principle**: an order is granted only if it would be granted no matter who goes first. So:
+The standard rules follow **the any-order principle**: imagine the units acting in every possible order, first come, first served. A result happens only if enough orders lead to it, otherwise nothing changes. The option `majority` decides how many are enough: more than half (`true`, the default), or all of them (`false`). So:
 - a unit sees two steps away, and holes block the view
 - a unit that steps away avoids any attack, unless somebody else steps into the same cell: in that case nobody moves, and it can be captured
-- a defended unit cannot be captured, however many units attack it, unless all its defenders are captured in the same round
+- a unit is captured if its attackers are more than its defenders and the rival attackers together. With `majority=false`, one defender or one rival is enough to save it, however many units attack it
+- a defender that is captured in the same round does not count
+- the units can have a direction, with the option `front`: then they step only ahead, and they spend a round to turn. By default they have none
 - three or more units that step into each other in a circle, or two that swap places, are all stopped.
 
 ## How to write a rule
@@ -39,6 +41,8 @@ Copy `src/server/rules.js` and change the copy. The file must define `gameRules`
 |---|---|
 | `round.intents` | Map from the ID of a unit to its intent. Each unit has one |
 | `round.roundNumber` | Number of the round |
+| `round.tuning` | The options `majority`, `front` and `turn`, described in README.md. A rule can ignore them, but then they have no effect |
+| `unit.direction` | Where the unit looks, or `null`. With `unit.isInFront( cell )`, `unit.getTurnsTowards( cell )` and `unit.turn( number )` a rule can use it and change it: see the rule `Facing` |
 | `intent.unit` | The unit. `unit.currentPlayer` is its owner, `unit.currentCell` is its cell **now**: earlier rules may have moved it |
 | `intent.currentCell` | The cell of the unit before the round |
 | `intent.step.nextCell` | The cell where it wants to go: its own one, if it holds |
@@ -71,7 +75,13 @@ Whatever the number is:
 
 What some of these numbers cause is described in [experiments/5-short-sight](../experiments/5-short-sight/README.md), and what happens when the players learn to live with one step is in [experiments/6-one-step-sight](../experiments/6-one-step-sight/README.md).
 
+## Tuning without writing anything
+
+Some numbers of the standard rules are options, so the quickest experiment is one line: `node lab.js front=3` compares the standard rules with the same ones, but with units that can only step ahead. The options are `majority`, `front` and `turn`, and they can be combined.
+
 ## An example
+
+This example starts from the variant `majority=false`, where a single defender stops everybody. With the majority it would change almost nothing, because two attackers already beat one defender.
 
 **Rule**: a unit attacked by two free units of the same player cannot be defended. "Free" means that nobody is stepping into them. In the copy of `rules.js`, add this before `new Rule( "Attacks", …`:
 
@@ -98,11 +108,13 @@ new Rule( "Outnumbered", function( round ) {
 } ),
 ```
 
+Run it with `node lab.js rules=myRules.js majority=false`: the option applies to both columns of the report.
+
 **Prediction**: a gate cannot be held anymore, because two units fit in front of it. On open ground, chasing a lone unit is as hard as before, because nobody defends it.
 
 **Outcome**:
 
-| Line of the report | Standard | With `Outnumbered` |
+| Line of the report | Standard, `majority=false` | With `Outnumbered` |
 |---|---|---|
 | Fairness | All yes | All yes |
 | Map `chokepoint`, A `Rush`, B `Guard` | A never wins, and the gate resists in 58 rounds out of 60 | A always wins, after about 6 rounds |
@@ -134,6 +146,7 @@ The units of a scripted team share what they see, and at the start they know whe
 | Tactic | What happened |
 |---|---|
 | `pincer` | A unit was captured while it was stepping away, because a friend of its attacker was stepping into the same cell |
+| `flank` | A unit was captured by somebody who was not in front of it, so it could not attack back. Only with the option `front` |
 | `pin` | A unit was captured although some friends were defending it, because all of them were under attack |
 | `breach` | A unit was captured although a friend was defending it, and nobody was attacking the friend. For example, the two friends were stepping into each other, or the defence was not enough |
 | `defence` | A unit was under attack, and a friend was defending it. It was not captured |
@@ -145,7 +158,7 @@ They describe what happened, not what the players had in mind: in a crowded batt
 
 **What the report cannot tell you:**
 - the players do not adapt to your rule. If a new tactic is needed to exploit it, the report does not show it: only a training does. The opposite happens too: with a sight of one step the games seemed to end, until the players learnt how to live with it
-- the model `Trained` has learnt with the standard rules, two steps of sight included
+- the model `Trained` has learnt with `majority=false` and two steps of sight
 - with 40 games for each line, a difference of less than 20 points can be chance. Use `games=200` on one map to be sure.
 
 ## How to look closer
@@ -181,9 +194,9 @@ A good map answers one question, and at least two plans should end differently o
 
 ## Ideas to try
 
-Two more rules, ready to be tried and changed, are in [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md). Nobody knows the answers to these questions yet:
+More rules, ready to be tried and changed, are in [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md). Nobody knows the answers to these questions yet:
 - Which is the smallest change that makes staying together worse than spreading out?
-- The last units run away forever, even with a short sight. Is there a rule that stops them, also after they have learnt it?
+- The last units run away forever, even with a short sight. With `front=1` they manage to less often. Is there a rule that stops them, also after they have learnt it?
 - Which sight makes it convenient to send a scout, or to wait in ambush behind a hole?
 - With which rule is it better to wait than to attack first?
 - Can a tactic pay only when at least four units cooperate?

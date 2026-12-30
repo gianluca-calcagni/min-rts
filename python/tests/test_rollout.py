@@ -11,7 +11,7 @@ def _create_state(outcomes, results, unit_counts, units):
     """The units are a list of (game, player, unit)."""
     games, players, indexes = np.array(units).T
     return BatchState(np.array(outcomes), np.array(results), np.array(unit_counts), games, players, indexes,
-                      np.zeros((len(units), 140), dtype="u1"))
+                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"))
 
 
 # Two games with two players. The first game goes on, and the unit 5 captures the unit 7.
@@ -29,6 +29,13 @@ def test_rewards_of_the_team_and_of_the_units():
     rewards = get_rewards(_STATE, _ACTIONS, _NEXT_STATE, get_next_rows(_STATE, _NEXT_STATE))
     team, result = 2 * TEAM_REWARD, RESULT_REWARD
     np.testing.assert_allclose(rewards, [team + CAPTURE_REWARD, -team, -team - CAPTURE_REWARD, team + result, -team - result])
+
+
+def test_no_reward_for_turning_towards_a_captured_unit():
+    # Another unit has captured the enemy, while the unit 5 was only turning towards it
+    turning = np.array([1, 0, 0, 0, 0])
+    rewards = get_rewards(_STATE, _ACTIONS, _NEXT_STATE._replace(turning=turning), get_next_rows(_STATE, _NEXT_STATE))
+    np.testing.assert_allclose(rewards[0], 2 * TEAM_REWARD)
 
 
 def test_sequence_of_each_unit():

@@ -363,6 +363,13 @@ function setFactionClass( unitElement, faction ) { // Marks a piece with the CSS
     }
 }
 
+function setFacing( unitElement, direction ) { // Shows where a piece looks (e.g. "facing-east"), or nothing if it has no direction //
+    console.assert( unitElement, "Null argument found on function", unitElement );
+    orderedDirections.forEach( function( otherDirection ) {
+        unitElement.classList.toggle( "facing-" + otherDirection, otherDirection === direction );
+    } );
+}
+
 function getUpdatedGhosts( ghosts, visibleCells, units ) { // Remembers where the neutral units were seen the last time, so that they can be shown as ghosts in the fog //
     console.assert( ghosts && visibleCells && units, "Null argument found on function", ghosts, visibleCells, units );
     /* It is just a reminder: a neutral unit may not be there anymore.

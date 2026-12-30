@@ -1,0 +1,286 @@
+diff --git a/python/minrts/game_batch.py b/python/minrts/game_batch.py
+index 01c9548..b713ba9 100644
+--- a/python/minrts/game_batch.py
++++ b/python/minrts/game_batch.py
+@@ -48,6 +48,7 @@ class BatchState(NamedTuple):
+     units: np.ndarray         # [units]: index of the unit, which never changes during a game
+     turning: np.ndarray       # [units]: 1 if the unit has spent the last round to turn
+     observations: np.ndarray  # [units, observationSize]: what each unit knows (zeros and ones)
++    assists: np.ndarray       # [units of the previous state]: captures that needed the unit, although it was not attacking
+ 
+ 
+ class _Worker:
+@@ -67,6 +68,7 @@ class _Worker:
+         if not description:
+             raise GameBatchError("The training mode of server_cli.js did not start: the reason is above")
+         self.description = json.loads(description)
++        self._acting_units = 0  # units that acted in the last round
+ 
+     def _read(self, number_type: str, count: int) -> np.ndarray:
+         numbers = np.dtype(number_type)
+@@ -85,10 +87,12 @@ class _Worker:
+         turning = self._read("u1", units)
+         results = self._read("u1", games * players).reshape(games, players)
+         outcomes = self._read("u1", games)
++        assists = self._read("u1", self._acting_units)
++        self._acting_units = units
+         size = self.description["observationSize"]
+         observations = self._read("u1", units * size).reshape(units, size)
+         return BatchState(outcomes, results, unit_counts, game_indexes, player_indexes,
+-                          unit_indexes, turning, observations)
++                          unit_indexes, turning, observations, assists)
+ 
+     def send(self, actions: np.ndarray) -> None:
+         try:
+diff --git a/python/minrts/rollout.py b/python/minrts/rollout.py
+index bc95e16..0739764 100644
+--- a/python/minrts/rollout.py
++++ b/python/minrts/rollout.py
+@@ -54,6 +54,9 @@ def get_rewards(state: BatchState, actions: np.ndarray, next_state: BatchState,
+     was_enemy = state.observations[rows, cells + 2] == 1
+     is_friend = next_state.observations[next_rows[rows], cells + 1] == 1
+     rewards[rows[was_enemy & is_friend]] += CAPTURE_REWARD
++
++    # Whoever made a capture possible without attacking earns the same as the attackers
++    rewards += CAPTURE_REWARD * next_state.assists
+     return rewards
+ 
+ 
+diff --git a/python/tests/test_rollout.py b/python/tests/test_rollout.py
+index ecf6f76..480fd65 100644
+--- a/python/tests/test_rollout.py
++++ b/python/tests/test_rollout.py
+@@ -11,7 +11,8 @@ def _create_state(outcomes, results, unit_counts, units):
+     """The units are a list of (game, player, unit)."""
+     games, players, indexes = np.array(units).T
+     return BatchState(np.array(outcomes), np.array(results), np.array(unit_counts), games, players, indexes,
+-                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"))
++                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"),
++                      np.zeros(5, dtype="u1"))
+ 
+ 
+ # Two games with two players. The first game goes on, and the unit 5 captures the unit 7.
+@@ -38,6 +39,13 @@ def test_no_reward_for_turning_towards_a_captured_unit():
+     np.testing.assert_allclose(rewards[0], 2 * TEAM_REWARD)
+ 
+ 
++def test_whoever_was_necessary_earns_as_much_as_the_attackers():
++    next_state = _NEXT_STATE._replace(assists=np.array([0, 1, 0, 0, 0]))
++    next_rows = get_next_rows(_STATE, _NEXT_STATE)
++    difference = get_rewards(_STATE, _ACTIONS, next_state, next_rows) - get_rewards(_STATE, _ACTIONS, _NEXT_STATE, next_rows)
++    np.testing.assert_allclose(difference, [0, CAPTURE_REWARD, 0, 0, 0])
++
++
+ def test_sequence_of_each_unit():
+     # The captured unit starts another sequence, and nothing continues after the end of a game
+     assert get_next_rows(_STATE, _NEXT_STATE).tolist() == [0, 2, -1, -1, -1]
+diff --git a/server_cli.js b/server_cli.js
+index e620b13..4c48517 100644
+--- a/server_cli.js
++++ b/server_cli.js
+@@ -197,7 +197,7 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
+         while ( true ) {
+             let state = batch.getState();
+             let unitsNumber = state.gameIndexes.length;
+-            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.results, state.outcomes, state.observations ].map( function( numbers ) {
++            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.results, state.outcomes, state.assists, state.observations ].map( function( numbers ) {
+                 return Buffer.from( numbers.buffer, numbers.byteOffset, numbers.byteLength );
+             } ) ) );
+             let actions = read( unitsNumber );
+diff --git a/src/server/gameBatch.js b/src/server/gameBatch.js
+index 18fb3a6..86a7326 100644
+--- a/src/server/gameBatch.js
++++ b/src/server/gameBatch.js
+@@ -109,6 +109,58 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
+     }
+ }
+ 
++class Rehearsal { // Plays a round again without one of its units, to find out if that unit was necessary. It never touches the real game //
++    // INSTANCE PROPERTIES //
++    #game;            // another Game, with the same map and the same units as the real one
++    #rules;           // list of the rules
++    #unitsList;       // list of the units of the other Game, in the same order as those of the real one
++    #playersList;     // list of the players of the other Game, in the same order as those of the real one
++
++    // CONSTRUCTOR //
++    constructor( game, rules ) {
++        console.assert( game && rules, "Null argument found on constructor", game, rules );
++        let map = game.map;
++        Gamer.counter = 0;
++        let gamers = Object.values( game.players ).slice( 0, -1 ).map( function( player ) { return new Gamer( player.name ); } ); // the neutral one is added by the game
++        this.#game = new Game( gamers, new Map( map.length, map.shape, map.degreesOfFreedom ), Game.Pattern.Empty, 1, rules );
++        this.#game.setPosition( {
++            holeCells: Object.values( map.cells ).filter( function( cell ) { return cell.isHole; } ).map( function( cell ) { return [ cell.x, cell.y ]; } ),
++            units: Object.values( game.units ).map( function( unit ) { return { x: unit.currentCell.x, y: unit.currentCell.y, playerId: unit.currentPlayer.id }; } )
++        } );
++        this.#rules = rules;
++        this.#unitsList = Object.values( this.#game.units );
++        this.#playersList = Object.values( this.#game.players );
++    }
++
++    // METHODS //
++    getOwners( orders, absentIndex ) { // Gets the index of the owner of each unit after the round. Each order is { cell, nextCell, owner }. One of the units is not on the map //
++        console.assert( orders && Number.isInteger(absentIndex), "Invalid argument found on method", this, orders, absentIndex );
++        let { map, players } = this.#game, playersList = this.#playersList;
++        this.#unitsList.forEach( function( unit ) { if ( unit.currentCell.currentUnit === unit ) unit.currentCell.removeCurrentUnit(); } );
++        for ( let playerId in players ) players[ playerId ].units = {};
++        this.#unitsList.forEach( function( unit, index ) {
++            if ( index === absentIndex ) return;
++            let { cell, owner } = orders[ index ];
++            unit.currentPlayer = playersList[ owner ];
++            unit.currentPlayer.addUnit( unit );
++            unit.currentCell = map.getCell( cell.x, cell.y );
++            unit.currentCell.setCurrentUnit( unit );
++        } );
++
++        let round = new Round( 1 );
++        this.#unitsList.forEach( function( unit, index ) {
++            if ( index === absentIndex ) return;
++            let { nextCell } = orders[ index ];
++            let intent = new Intent( unit, map.getCell( nextCell.x, nextCell.y ) );
++            intent.parentRound = round;
++            intent.id = unit.id;
++            round.intents[ unit.id ] = unit.currentIntent = intent;
++        } );
++        round.completeRound( this.#rules );
++        return this.#unitsList.map( function( unit ) { return playersList.indexOf( unit.currentPlayer ); } );
++    }
++}
++
+ class GameBatch { // Plays many games at the same time. As soon as one of them ends, another one takes its place //
+     // INSTANCE PROPERTIES //
+     gamesNumber;   // number of games at the same time
+@@ -121,6 +173,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+     #archive;      // where to record the games, if the settings ask for it
+     #nextSeed;     // seed of the next game
+     #games;        // list of { controller, players, unitIndexes, roundsNumber, needsMessages }
++    #assists;         // see getState()
+     #actors;       // list of the units that are waiting for an action: { player, unit }
+     #outcomes;     // Uint8Array: for each game, a value of GameBatch.Outcome
+     #results;      // Uint8Array: for each player of each game, a value of GameBatch.Result
+@@ -172,6 +225,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+         this.#unitCounts = new Uint16Array( gamesNumber*this.playersNumber );
+         this.#games.forEach( this.#countUnits, this );
+         this.#findActors();
++        this.#assists = new Uint8Array( 0 );
+     }
+ 
+     // FUNCTIONS //
+@@ -209,13 +263,36 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+             this.#results[ index ] = player.isPlaying() ? GameBatch.Result.Playing : player.gamer.status === Gamer.Status.Victorious ? GameBatch.Result.Victory : GameBatch.Result.Defeat;
+         }, this );
+     }
++    #getOrders( game ) { // Gets what each unit was going to do in the last round, before knowing how it ended: see Rehearsal //
++        let players = Object.values( game.controller.game.players ), intents = game.controller.game.lastRound.intents;
++        return Object.keys( game.controller.game.units ).map( function( unitId ) {
++            return { cell: intents[ unitId ].currentCell, nextCell: intents[ unitId ].step.nextCell, owner: players.indexOf( game.owners[ unitId ] ) };
++        } );
++    }
++    #findAssists( game, firstActor ) { // Finds who was necessary for each capture of the last round without attacking: if that unit was not there, the capture would have failed //
++        let engine = game.controller.game, unitIds = Object.keys( engine.units ), players = Object.values( engine.players );
++        let neutralPlayer = players[ players.length - 1 ], orders = null;
++        for ( let unitId in engine.lastRound.conversions ) {
++            if ( game.owners[ unitId ] === neutralPlayer ) continue;
++            orders ||= this.#getOrders( game );
++            game.rehearsal ||= new Rehearsal( engine, this.rules );
++            let target = unitIds.indexOf( unitId ), winner = engine.units[ unitId ].currentPlayer;
++            this.#actors.forEach( function( actor, index ) {
++                if ( index < firstActor || actor.game !== game || game.owners[ actor.unit.id ] !== winner ) return;
++                let order = orders[ unitIds.indexOf( actor.unit.id ) ];
++                if ( order.nextCell === orders[ target ].cell || order.cell.distanceFrom( orders[ target ].cell ) > 2 ) return;
++                let owners = game.rehearsal.getOwners( orders, unitIds.indexOf( actor.unit.id ) );
++                if ( players[ owners[ target ] ] !== winner ) ++this.#assists[ index ];
++            }, this );
++        }
++    }
+     #findActors() { // Finds all the units that are waiting for an action, sorted by game and by player //
+         this.#actors = [];
+         for ( let game of this.#games ) {
+             for ( let player of game.players ) {
+                 if ( !player.isPlaying() ) continue;
+                 for ( let unitId in player.gamer.units ) {
+-                    this.#actors.push( { player: player, unit: player.gamer.units[ unitId ] } );
++                    this.#actors.push( { game: game, player: player, unit: player.gamer.units[ unitId ] } );
+                 }
+             }
+         }
+@@ -230,7 +307,12 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+             if ( cell && !cell.isHole ) actor.unit.setTargetIntent( cell );
+         } );
+ 
++        this.#assists = new Uint8Array( this.#actors.length );
++        let firstActor = 0;
+         this.#games.forEach( function( game, gameIndex ) {
++            game.owners = {};
++            for ( let unitId in game.controller.game.units ) game.owners[ unitId ] = game.controller.game.units[ unitId ].currentPlayer;
++
+             // The messages are useful only to the computer players and to the recordings //
+             if ( game.needsMessages ) {
+                 game.controller.playNextRound();
+@@ -238,6 +320,8 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+                 game.controller.game.playNextRound();
+             }
+             ++game.roundsNumber;
++            this.#findAssists( game, firstActor );
++            while ( firstActor < this.#actors.length && this.#actors[ firstActor ].game === game ) ++firstActor;
+             this.#countUnits( game, gameIndex );
+ 
+             // Replace the games that have ended //
+@@ -255,6 +339,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
+             outcomes: this.#outcomes,     // for each game
+             results: this.#results,       // for each player of each game
+             unitCounts: this.#unitCounts, // for each player of each game
++            assists: this.#assists,       // for each unit of the previous state: captures of the last round that needed it, although it was not attacking
+             gameIndexes: new Uint16Array( this.#actors.length ),   // for each unit
+             playerIndexes: new Uint8Array( this.#actors.length ),  // for each unit
+             unitIndexes: new Uint16Array( this.#actors.length ),   // for each unit. It never changes during a game
+diff --git a/tests/tests.js b/tests/tests.js
+index 3fc59c5..82817a6 100644
+--- a/tests/tests.js
++++ b/tests/tests.js
+@@ -2623,6 +2623,45 @@ T.test( "GameBatch — games that start from a chosen position", function() {
+     T.assert( getError( function() { createBatch( [ { ...positions[ 0 ], players: [ {} ] } ] ); } ).includes( "number of players" ), "another number of players" );
+ } );
+ 
++T.test( "Rehearsal — a round played again ends in the same way, and it tells who was necessary", function() {
++    let rng = new SeededRandom( 3 );
++    function getIndex( game, player ) { return Object.values( game.players ).indexOf( player ); }
++    function play( game, getNextCell ) { // Gets what each unit wanted to do //
++        let units = Object.values( game.units );
++        let orders = units.map( function( unit ) { return { cell: unit.currentCell, nextCell: getNextCell( unit ), owner: getIndex( game, unit.currentPlayer ) }; } );
++        units.forEach( function( unit, index ) { unit.setTargetIntent( orders[ index ].nextCell ); } );
++        game.playNextRound();
++        return orders;
++    }
++    function createGame( units, holeCells ) {
++        Gamer.counter = 0;
++        let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ) ], new Map( 5 ), Game.Pattern.Empty, 1, gameRules );
++        game.setPosition( { holeCells: holeCells, units: units } );
++        game.playNextRound();
++        return game;
++    }
++
++    // Many random rounds of a crowded game //
++    let crowd = [];
++    for ( let x = -2; x <= 2; ++x ) for ( let y = -1; y <= 1; ++y ) crowd.push( { x: x, y: y, playerId: "p" + ( 1 + ( x + y + 9 ) % 3 ) } );
++    let game = createGame( crowd, [ [ 3, 0 ] ] ), rehearsal = new Rehearsal( game, gameRules ), differencesNumber = 0;
++    for ( let i = 0; i < 100; ++i ) {
++        let orders = play( game, function( unit ) { let cells = [ unit.currentCell, ...unit.getSelectableCells() ]; return cells[ Math.floor( rng.next()*cells.length ) ]; } );
++        let owners = Object.values( game.units ).map( function( unit ) { return getIndex( game, unit.currentPlayer ); } );
++        if ( rehearsal.getOwners( orders, -1 ).toString() !== owners.toString() ) ++differencesNumber;
++    }
++    T.assertEqual( differencesNumber, 0, "with everybody on the map, nothing changes" );
++
++    // The unit 0 flees, the unit 1 attacks it, the unit 2 closes the way out, the unit 3 is just nearby //
++    game = createGame( [ { x: 0, y: 0, playerId: "p2" }, { x: -1, y: 0, playerId: "p1" }, { x: 2, y: 0, playerId: "p1" }, { x: 0, y: -2, playerId: "p1" } ], [] );
++    let units = Object.values( game.units ), way = game.map.getCell( 1, 0 );
++    let targets = [ way, units[ 0 ].currentCell, way, units[ 3 ].currentCell ];
++    rehearsal = new Rehearsal( game, gameRules );
++    let orders = play( game, function( unit ) { return targets[ units.indexOf( unit ) ]; } );
++    T.assertEqual( units[ 0 ].currentPlayer.name, "A", "the unit is captured" );
++    T.assertEqual( [ 1, 2, 3 ].map( function( index ) { return rehearsal.getOwners( orders, index )[ 0 ]; } ).toString(), "1,1,0", "without the attacker, or without whoever closes the way out, it would be free" );
++} );
++
+ T.test( "GameBatch — a recording is a valid position", function() {
+     let controller = new ServerController( function() {} );
+     controller.startGame( { ...new GameSettings().getCopyWith( { players: "External,External,External", dof: "Four", carvings: "2" } ).getGameConfig(), seed: 7 } );

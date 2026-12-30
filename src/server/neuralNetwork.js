@@ -48,7 +48,8 @@ class NeuralNetwork { // A sequence of fully connected layers, also known as a m
 
     // METHODS //
     getOutputs( inputs ) { // Gets the outputs of the last layer. The negative outputs of all the other layers become zero (ReLU) //
-        console.assert( inputs.length === this.layers[ 0 ].inputs, "Invalid argument found on method", this, inputs );
+        /* If there are more inputs than those that the network has learnt to read, the last ones are ignored: it is how the older models play when something is added to the observations */
+        console.assert( inputs.length >= this.layers[ 0 ].inputs, "Invalid argument found on method", this, inputs );
         let values = inputs;
         for ( let i = 0; i < this.layers.length; ++i ) {
             if ( i > 0 ) values = values.map( function( value ) { return Math.max( 0, value ); } );

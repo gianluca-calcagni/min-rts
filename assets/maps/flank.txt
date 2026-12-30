@@ -1,0 +1,18 @@
+question: Two hunters are close to a lone unit. Can they catch it, whether it flees or it fights?
+plans of A: Surround, Rush
+plans of B: Flee, Rush
+rounds: 60
+
+      . . . . . . .
+     . . . . . . . .
+    . . . . . . . . .
+   . . . . . . . . . .
+  . . . . . . . . . . .
+ . . . A . . . . . . . .
+. . . . . . B . . . . . .
+ . . . A . . . . . . . .
+  . . . . . . . . . . .
+   . . . . . . . . . .
+    . . . . . . . . .
+     . . . . . . . .
+      . . . . . . .

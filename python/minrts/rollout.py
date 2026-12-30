@@ -46,8 +46,10 @@ def get_rewards(state: BatchState, actions: np.ndarray, next_state: BatchState, 
     rewards[(next_rows < 0) & (next_state.outcomes[state.games] == PLAYING)] -= CAPTURE_REWARD
 
     # It captured another one if the enemy in front of it has become a friend. All those that
-    # attacked together earn the same. It works only if a unit can see the cells next to it
+    # attacked together earn the same, but whoever was only turning towards the enemy has not
+    # attacked. It works only if a unit can see the cells next to it
     rows = np.nonzero((next_rows >= 0) & (actions > 0))[0]
+    rows = rows[next_state.turning[next_rows[rows]] == 0]
     cells = 7 * actions[rows]  # each cell has seven numbers: see "Observation space" in ARCHITECTURE.md
     was_enemy = state.observations[rows, cells + 2] == 1
     is_friend = next_state.observations[next_rows[rows], cells + 1] == 1

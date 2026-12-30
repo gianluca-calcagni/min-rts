@@ -197,7 +197,7 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
         while ( true ) {
             let state = batch.getState();
             let unitsNumber = state.gameIndexes.length;
-            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.results, state.outcomes, state.observations ].map( function( numbers ) {
+            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.results, state.outcomes, state.observations ].map( function( numbers ) {
                 return Buffer.from( numbers.buffer, numbers.byteOffset, numbers.byteLength );
             } ) ) );
             let actions = read( unitsNumber );

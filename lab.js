@@ -5,6 +5,7 @@
 //
 // Usage: node lab.js [<option>=<value> …]
 //   node lab.js                                    try the rules of the game
+//   node lab.js majority=false                     compare the rules of the game with the same ones, but tuned in another way. See also front and turn
 //   node lab.js rules=myRules.js                   compare some other rules with those of the game
 //   node lab.js rules=myRules.js map=myMap.txt     try only one map
 //   node lab.js map=assets/maps/pincer.txt games=3 recordings=recordings/lab    record the games too, so that they can be watched
@@ -13,15 +14,16 @@
 const fs = require( "fs" );
 const path = require( "path" );
 const { DEFAULT_RULES, loadScripts, runSafely } = require( "./src/server/nodeScripts.js" );
-const { GameSettings, Rule, DesignedMap, FairnessCheck, Laboratory } = loadScripts( [ "GameSettings", "Rule", "DesignedMap", "FairnessCheck", "Laboratory" ], [ "lab/teams.js", "lab/laboratory.js" ] );
+const { GameSettings, Round, Rule, DesignedMap, FairnessCheck, Laboratory } = loadScripts( [ "GameSettings", "Round", "Rule", "DesignedMap", "FairnessCheck", "Laboratory" ], [ "lab/teams.js", "lab/laboratory.js" ] );
 
 const MAPS_FOLDER = path.join( __dirname, "assets", "maps" );
+const TUNING_NAMES = Object.keys( Round.DEFAULT_TUNING );
 const WHOLE_GAMES = { "Hunter": { gamesNumber: 20, maxRounds: 300 }, "Trained": { gamesNumber: 10, maxRounds: 300 } };
 
 // FUNCTIONS //
 
 function readArguments( args ) { // Gets a map from the name of each option to its text //
-    let options = { rules: "", map: "", games: "40", recordings: "", replay: "" };
+    let options = { rules: "", ...Object.fromEntries( TUNING_NAMES.map( function( name ) { return [ name, "" ]; } ) ), map: "", games: "40", recordings: "", replay: "" };
     args.forEach( function( arg ) {
         let nameToText = GameSettings.parse( arg );
         let name = Object.keys( nameToText )[ 0 ];
@@ -76,11 +78,20 @@ function tryRules( options ) { // Prints the whole report //
     if ( !Number.isInteger( gamesNumber ) || gamesNumber < 1 ) throw new Error( "games must be a positive number" );
 
     // The rules of the game always come first, as a comparison //
-    let laboratories = [ DEFAULT_RULES, ...( options.rules ? [ options.rules ] : [] ) ].map( function( fileName, index ) {
-        let name = index === 0 ? "standard" : path.basename( fileName );
+    let tunedOptions = Object.fromEntries( TUNING_NAMES.filter( function( name ) { return options[ name ]; } ).map( function( name ) { return [ name, options[ name ] ]; } ) );
+    let tuning = new GameSettings().getCopyWith( tunedOptions ).getTuning();
+    let tuningName = Object.entries( tunedOptions ).map( function( [ name, text ] ) { return name + "=" + text; } ).join( " " );
+    let versions = [];
+    if ( options.rules ) { /* the options are the same for both, so that the only difference is the file */
+        versions.push( { name: [ "standard", tuningName ].join( " " ).trim(), fileName: DEFAULT_RULES, tuning: tuning }, { name: path.basename( options.rules ), fileName: options.rules, tuning: tuning } );
+    } else {
+        versions.push( { name: "standard", fileName: DEFAULT_RULES, tuning: {} } );
+        if ( tuningName ) versions.push( { name: tuningName, fileName: DEFAULT_RULES, tuning: tuning } );
+    }
+    let laboratories = versions.map( function( { name, fileName, tuning } ) {
         return { name: name, laboratory: new Laboratory( readRules( fileName ), function( gameName ) {
-            return options.recordings ? createRecorder( options.recordings, path.parse( name ).name + "-" + gameName ) : null;
-        } ) };
+            return options.recordings ? createRecorder( options.recordings, path.parse( name ).name.replaceAll( " ", "-" ) + "-" + gameName ) : null;
+        }, tuning ) };
     } );
     laboratories.forEach( function( { name, laboratory } ) {
         console.log( "Rules " + name + " (" + Rule.getFingerprint( laboratory.rules ) + "): " + laboratory.rules.map( function( rule ) { return rule.name; } ).join( ", " ) );
@@ -88,7 +99,7 @@ function tryRules( options ) { // Prints the whole report //
 
     let mapFiles = options.map ? [ options.map ] : fs.readdirSync( MAPS_FOLDER ).filter( function( fileName ) { return fileName.endsWith( ".txt" ); } ).map( function( fileName ) { return path.join( MAPS_FOLDER, fileName ); } );
     let maps = mapFiles.map( function( fileName ) { return new DesignedMap( path.parse( fileName ).name, fs.readFileSync( fileName, "utf8" ) ); } );
-    print( "FAIRNESS", function( laboratory ) { return FairnessCheck.run( laboratory.rules ); }, laboratories );
+    print( "FAIRNESS", function( laboratory ) { return FairnessCheck.run( laboratory.rules, laboratory.tuning ); }, laboratories );
     maps.forEach( function( map ) {
         print( "MAP " + map.name + ". " + map.question, function( laboratory ) { return laboratory.tryMap( map, gamesNumber ); }, laboratories );
     } );

@@ -51,6 +51,7 @@ The names of the colours exist in the `:root` block of `style.css` only. There, 
 | Second enemy | Reddish purple | `#CC79A7` | The third competing player in a 3-player game |
 | Selection | White | `#FFFFFF` | Ring around the selected pieces, and selection box |
 | Neutral | Silver | `#C0C0C0` | Rim of the neutral resource units, on a dark stone (the Passive "Resource" gamer). Never swapped. Not part of the Bang Wong palette. |
+| Beacon | White | `#FFFFFF` | Light on the rim of a piece, on the side where it looks. Only if the units have a direction |
 | Order | Yellow | `#F0E442` | What a piece is about to do, and nothing else on the board. Also the titles of the How To Play page |
 | Worked | Light green | `#2FC79A` | A piece has just captured or defended the next one. The moves do not need it: their trail has the colour of the piece. It is a lighter shade of the bluish green of the palette, which is too dark for this floor |
 | Stopped | Pale grey | `#D9D2C8` | The last order of a piece was denied. Also the empty cells that nobody could enter |
@@ -200,6 +201,8 @@ All the events, with their rules, their looks, and a picture of each, are in `ev
 - Each cue must explain something that has just happened: the purely decorative ones were rejected.
 - The units that attack or defend bump towards the next cell, because they do not move either.
 - The trail of a move is as wide as the piece. It is not a triangle, because that looks like an arrow.
+- The direction of a piece is a light inside its rim, because the arrow of its next order is just outside. The two are often different: a piece that must turn looks on one side, and it wants to go to the other.
+- A piece that turns has no other sign: it did what it could, and nobody stopped it.
 - The arc of a defence is dimmer than the one of a capture, because nothing has changed on the board.
 - The ring of a former neutral unit is dark, because a light one would look like a selection.
 - The neutral units that come into sight have no cue, because there are too many and they are not a threat.

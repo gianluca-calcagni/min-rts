@@ -11,7 +11,7 @@ Min-RTS is not really meant for human play, but for training AIs and looking int
 
 > **If you are a language model**, the fun is not in playing. It is in making up the rules: write one in JavaScript, predict which tactics it will generate, and find out in less than a minute if you can recognise them. Start from [RULES_GUIDE.md](docs/RULES_GUIDE.md).
 
-The short answer so far: with these rules it pays to cooperate, but the models do not learn it by themselves yet. What has been found, one experiment at a time, is in [experiments/](experiments/README.md).
+The short answer so far: with these rules it pays to cooperate, but the models learn it only if whoever helps a capture is paid too, and then they play worse. If the units have a direction, they learn by themselves to attack from behind. What has been found, one experiment at a time, is in [experiments/](experiments/README.md).
 
 To answer those questions, the game is founded upon some desiderata:
 - the players take control of individual units on a finite map
@@ -31,6 +31,7 @@ Surprisingly, there are very compelling consequences when the desiderata are ful
 - minimality also enforces that units can be lost or acquired by means of local repositioning only
     - units are not allowed to stack together in a single place: in that way, tactical positioning becomes a necessary skill to train
     - individual units can be moved separately, but each can only perform a single step per round
+    - optionally, a unit has a direction: it can only step ahead, and turning takes time (options `front` and `turn`)
     - you can capture new units by attempting to reposition into their current position, as long as they don't move away in the meanwhile
     - to ensure fairness, the rule applies to enemy units or friendly units alike. That means that you can "defend" a friendly unit from being captured by attempting to reposition into it
 - incomplete knowledge means that each player needs to understand the "intentions" of the others
@@ -40,7 +41,8 @@ Surprisingly, there are very compelling consequences when the desiderata are ful
 - to ensure fairness, the game is round-based rather than turn-based
     - each player chooses all its actions for the next round, without knowing which actions are being decided by other players
     - the game engine resolves all the chosen actions and decides which ones will be fulfilled and which ones will be denied
-    - the engine follows **the any-order principle**: an action is fulfilled only if it would be fulfilled in any order of execution, so nobody has an advantage for going first
+    - the engine follows **the any-order principle**: it imagines the units acting in every possible order, and a result happens only if enough orders lead to it. So nobody has an advantage for going first. There are two variants: more than half of the orders are enough (**the majority**, by default), or all of them are needed (**the unanimity**)
+    - in practice, with the majority a unit is captured if its attackers are more than its defenders and the rival attackers together. With the unanimity, a single defender or a single rival is enough to save it
     - tactical denying becomes a necessary skill to have in order to disrupt the intentions of the opposing players
     - the game is lost when you lose all your units; the game is won when you capture all the units in the map.
 
@@ -95,6 +97,9 @@ In the tab of the server, each option has its own field. They can also be writte
 | `pattern` | `pattern=Uniform` | `Kaleido` | Where the neutral units are: `Casual`, `Uniform`, `Snowflake`, `Kaleido`, `Empty`. `Kaleido` is `Snowflake` plus one randomly-chosen cell carved out as a hole and reflected through the same 12-fold D6 symmetry. It never touches a starting cell, and it never disconnects the map |
 | `carvings` | `carvings=3` | `1` | How many times `Kaleido` carves some symmetric holes out of the map, from 1 to 6. With the default length there are about 10 more holes each time: with 3 there are some corridors, with 6 the map is made of rooms and narrow passages |
 | `unknownHoles` | `unknownHoles=false` | `true` | Holes are unknown until one of your units sees them: until then, they look like any other cell in the fog |
+| `majority` | `majority=false` | `true` | A unit is captured if its attackers are more than its defenders and the rival attackers together. If `false`, it is captured only if nobody defends it and nobody else attacks it. The two variants are explained in "The any-order principle", in docs/ARCHITECTURE.md |
+| `front` | `front=3` | `6` | How many of the six cells around a unit are in front of it: `6`, `5`, `3` or `1`. A unit can step only into those, otherwise it spends the round to turn. With `6` the units have no direction. What the other values cause is in experiments/11-facing |
+| `turn` | `turn=1` | `3` | How much a unit can turn in one round, in sixths of a circle, from 1 to 3. With `3` it turns towards any direction at once. With less, left and right are not equal: whoever must go straight back turns clockwise |
 | `mirroredViews` | `mirroredViews=true` | `false` | Each player has a 50% chance to see the map mirrored, so that left and right are equivalent |
 | `seed` | `seed=42` | random | Start of the random numbers: the same seed and options always give the same map, units and opponents. The server writes the seed of each game in its terminal |
 | `speed` | `speed=1000` | none (paused) | Milliseconds between two rounds. `0` means as fast as possible |
@@ -277,7 +282,7 @@ The variable `MINRTS_NODE` tells the Python programs where Node.js is, whenever 
 
 As a shortcut, open `server_cli.html?players=Human,Trained,Trained` instead of the first two steps, then open `index.html` and click on "Play locally". To host the game for other computers, run `node server_cli.js host=0.0.0.0 players=Human,Trained,Trained`: see "Hosting a server".
 
-The model has learnt by playing against itself for 13 minutes, always with three players on the default map. It beats all the other computer players: 99% of the games against two `Aggressive`, 80% against two `Hunter`. It can play with any other option, but it has never seen other maps. Its units are good at fighting one by one, but they do not follow a common plan: do not expect a pincer or an ambush. See "Training" in docs/ROADMAP.md.
+The model has learnt by playing against itself for 13 minutes, always with three players on the default map. It beats all the other computer players: with the default options, 93% of the games against two `Aggressive`, and 80% against two `Hunter`. It can play with any other option, but it has never seen other maps. Its units are good at fighting one by one, but they do not follow a common plan: do not expect a pincer or an ambush. See "Training" in docs/ROADMAP.md.
 
 ## Connecting an AI to a server
 An AI can also be a separate program, running on any computer. Start a server with a seat for it, then let it take its seat:
@@ -333,6 +338,7 @@ The laboratory has these options:
 | Option | Default | What it does |
 |---|---|---|
 | `rules` | none | File with the rules to compare with the standard ones |
+| `majority`, `front`, `turn` | those of the server | The same options as the server. Without `rules`, the laboratory compares the standard rules with the same ones tuned in this way: for example, `node lab.js front=3`. With `rules`, they apply to both sides of the comparison |
 | `map` | all those in `assets/maps/`, and the usual games | File with the only map to try |
 | `games` | `40` | Games for each line of the report about the maps |
 | `recordings` | none | Folder where to record the games on the maps and the usual ones, one file for each game |

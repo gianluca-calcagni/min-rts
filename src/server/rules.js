@@ -3,7 +3,8 @@
 // The rules of the game: how the orders given to the units at the same time are resolved. This is the only place where they are written.
 // This file must be loaded after domain.js, and it can be loaded again while the games are running (see Rule.read).
 
-/* THE ANY-ORDER PRINCIPLE: an intent is granted only if it would be granted in any order of execution. Whatever depends on who goes first is denied.
+/* THE ANY-ORDER PRINCIPLE: imagine all the units that want the same cell acting in every possible order, first come, first served. A result happens only if enough orders lead to it,
+otherwise nothing changes. The host chooses how many are enough (see round.tuning.majority): more than half of them, which is the default, or all of them.
 The principle is applied again and again: each intent that is resolved can make some others certain, until there is nothing left to resolve.
 See "The any-order principle" in docs/ARCHITECTURE.md.
 
@@ -15,6 +16,27 @@ const gameRules = [
         return 2;
     } ),
 
+    new Rule( "Facing", function( round ) { // Each unit looks in one direction, and it can step only into the cells in front of it. To go anywhere else, it must spend the round to turn //
+        // By default all the cells around a unit are in front of it, so there is nothing to do //
+        if ( round.tuning.front === 6 ) return;
+
+        for ( let intentId in round.intents ) {
+            let intent = round.intents[ intentId ];
+            let unit = intent.unit;
+            if ( intent.step.nextCell === unit.currentCell ) continue; // whoever holds does not turn //
+
+            // The first direction is free //
+            if ( !unit.direction ) unit.direction = intent.step.direction;
+
+            // Turn towards the wanted cell. If it is straight back, and the unit cannot turn that much at once, then any side is as good: //
+            // it is always clockwise, so in that case left and right are not equal //
+            let isInFront = unit.isInFront( intent.step.nextCell );
+            let turnsNumber = unit.getTurnsTowards( intent.step.nextCell );
+            unit.turn( isInFront ? turnsNumber : Math.sign( turnsNumber )*Math.min( Math.abs( turnsNumber ), round.tuning.turn ) );
+            if ( !isInFront ) intent.deniedBy( Intent.DenyReason.Turning );
+        }
+    } ),
+
     new Rule( "Loops", function( round ) { // Finds all the intents forming a loop, and then it denies them //
         // Create some maps from unit ID to intent, from unit ID to its chased/escorted unit ID, and from unit ID to the array of all the following unit IDs //
         let unitIdToIntent = {};
@@ -23,7 +45,7 @@ const gameRules = [
         // Loop over each intent to populate the maps unitIdToIntent and unitIdToNextUnitId //
         for ( let intentId in round.intents ) {
             let intent = round.intents[ intentId ];
-            if ( intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) {
+            if ( intent.outcome === Intent.Outcome.Pending && intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) {
                 unitIdToIntent[ intent.unit.id ] = intent;
                 unitIdToNextUnitId[ intent.unit.id ] = intent.step.nextCell.currentUnit.id;
             }
@@ -130,13 +152,19 @@ const gameRules = [
                 let intents = targetIdToIntents[ targetId ];
                 if ( intents.some( function( intent ) { return targetIdToIntents[ intent.unit.id ]; } ) ) continue;
 
-                // The target can be captured only if a single player wants it. Its owner counts too, because that is a defence //
+                // Each unit goes first in the same number of orders, so it is enough to count the units of each player. The owner of the target counts too, because that is a defence //
                 let owner = intents[ 0 ].step.nextCell.currentUnit.currentPlayer;
-                let isContested = intents.some( function( intent ) { return intent.unit.currentPlayer !== intents[ 0 ].unit.currentPlayer; } );
+                let playerIdToNumber = {};
+                for ( let intent of intents ) playerIdToNumber[ intent.unit.currentPlayer.id ] = ( playerIdToNumber[ intent.unit.currentPlayer.id ] || 0 ) + 1;
+                let attackers = intents.filter( function( intent ) { return intent.unit.currentPlayer !== owner; } );
+                let winners = attackers.filter( function( intent ) { // either nobody, or all the attackers of a single player //
+                    let number = playerIdToNumber[ intent.unit.currentPlayer.id ];
+                    return round.tuning.majority ? 2*number > intents.length : number === intents.length;
+                } );
                 for ( let intent of intents ) {
                     let isDefence = intent.unit.currentPlayer === owner;
-                    if ( isContested === isDefence ) {
-                        intent.granted(); // either a defence against somebody, or an attack without any obstacle. Many units of the same player can capture together //
+                    if ( isDefence ? attackers.length > 0 && winners.length === 0 : winners.includes( intent ) ) {
+                        intent.granted(); // either a defence that worked against somebody, or a capture. Many units of the same player can capture together //
                     } else {
                         intent.deniedBy( isDefence ? Intent.DenyReason.MovementBlock : Intent.DenyReason.ConversionBlock );
                     }

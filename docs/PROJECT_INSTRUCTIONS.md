@@ -20,7 +20,7 @@ These instructions are for the AI assistant of the project, whichever it is. The
 
 ## Current state
 
-The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. The next topic is the recognition and the training of advanced tactics: the agreed steps are in ROADMAP.md, "Next steps". Do not start any training without the consent of the product owner.
+The game, the servers, the replay viewer, the computer players, and the connection with the AI are complete. The topic of the moment is which rules and which rewards let advanced tactics emerge, and how to recognise them: the agreed steps are in ROADMAP.md, "Next steps". Do not start any training without the consent of the product owner.
 
 - **Server**: it is the authority, and its host decides all the options. It runs either in a browser tab (`server_cli.html`, for local play) or in Node.js (`server_cli.js`, for other computers and for the AI). People, trained AIs and any other program connect to it in the same way, and exchange only messages. The only exception is the training, which does not use the network.
 - **Client**: `index.html` never loads the engine, nor anything else from `src/server/`. It keeps the standing orders, and it decides the path of the units.
@@ -33,13 +33,14 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 - **Tests**: `tests/tests.html` (JS) and `pytest` (Python).
 
 ### Known limitations
-- **The trained model has seen the default map only**, always with three players. It learnt before the last correction of the rules, which concerns a rare case (see experiments/README.md). Its units do not coordinate, so it is weak at finishing a game: the last enemy units run away. A shorter sight does not solve it (see experiments/6-one-step-sight). See "Training" in ROADMAP.md.
+- **The trained model has seen the default map only**, always with three players. It learnt with `majority=false`, and before the last correction of the rules, which concerns a rare case (see experiments/README.md). Its units do not coordinate, so it is weak at finishing a game: the last enemy units run away. A shorter sight does not solve it (see experiments/6-one-step-sight). See "Training" in ROADMAP.md.
 - **The games live in the memory of the server**: closing it erases them all, by specification.
 
 ## Key design facts
 
 - Hex grid with axial coordinates, toroidal topology.
-- **The any-order principle**: all the units act at the same time, and an intent is granted only if it would be granted in any order of execution. It is applied in a loop until all the intents of the round are resolved (`rules.js`). See ARCHITECTURE.md §1.
+- **The any-order principle**: all the units act at the same time, and a result happens only if enough of the possible orders of execution lead to it: more than half of them (the majority, by default), or all of them (the unanimity, `majority=false`). It is applied in a loop until all the intents of the round are resolved (`rules.js`). See ARCHITECTURE.md §1.
+- **Direction of the units**, off by default: with the option `front` a unit can step only into some of the cells around it, and with `turn` it needs time to look elsewhere. Together with `majority`, they are the *tuning* of the rules (`Round.tuning`): the host chooses them, and the recordings and the trainings write them down. See ARCHITECTURE.md §1 and §4.
 - **Zero-knowledge with fairness**: a player knows what its units can see, and what has stopped them, and nothing else. Even a blind unit sees, for one round, what it has hit. `GameEvent.getKnownEvents()` decides what each player is allowed to know, for both the live game and the replay viewer. The ghosts in the fog belong to the client. See ARCHITECTURE.md §1.
 - Vanilla JS, zero external browser dependencies. On the Python side, only the training, the tests, the recogniser and `play.py --model` need something else (`numpy`, `torch`, `pytest`).
 - Color-blind-friendly palette (Bang Wong). The names of the colours appear only in the `:root` block of `style.css`: any other CSS rule, and any JS code, must refer to semantics (`--color-neutral`, `is-neutral`) and never to actual colours.
@@ -58,7 +59,7 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 
 Four disjoint class families, never combined on a single responsibility:
 
-1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `is-visible`, `was-visited`, `is-near` (position lit by a piece of the player).
+1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `facing-<dir>` (six: where a piece looks, set by `setFacing`, missing if the units have no direction), `is-visible`, `was-visited`, `is-near` (position lit by a piece of the player).
 2. **Static direction arrow**: `arrow-<dir>` (six: a piece that holds has no arrow). Lives on the step element. Shows a piece's intended next move, only if the player knows it. The board has the class `is-two-way` when the orders of all the players are shown.
 3. **Outcome of the last round**: `outcome-moved` / `outcome-captured` / `outcome-defended` / `outcome-stopped`, always together with `toward-<dir>`, and `was-<faction>` on a piece that has just changed owner. They live on the position element, set by `setOutcome`. With `is-brief` they fade after a while, because the piece shows its next order too.
 4. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-selected`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.

@@ -15,23 +15,6 @@ const gameRules = [
         return 2;
     } ),
 
-    new Rule( "Facing", function( round ) { // Each unit looks in one of the six directions. It turns by one sextant at most, then it can step ahead //
-        for ( let intentId in round.intents ) {
-            let intent = round.intents[ intentId ];
-            let unit = intent.unit;
-            if ( intent.step.nextCell === unit.currentCell ) continue;
-
-            // The first step of a unit decides where it looks. The directions are numbers (0–5), in clockwise order //
-            let wantedDirection = unit.currentCell.getAdjacentCells().indexOf( intent.step.nextCell );
-            if ( unit.direction === undefined ) unit.direction = wantedDirection;
-
-            // Turn. When the target is straight back, any side is as good: it is always clockwise, so left and right are not equal //
-            let turnsNumber = ( wantedDirection - unit.direction + 6 ) % 6;
-            if ( turnsNumber > 0 ) unit.direction = ( unit.direction + ( turnsNumber <= 3 ? 1 : 5 ) ) % 6;
-            if ( unit.direction !== wantedDirection ) intent.deniedBy( Intent.DenyReason.MovementBlock );
-        }
-    } ),
-
     new Rule( "Loops", function( round ) { // Finds all the intents forming a loop, and then it denies them //
         // Create some maps from unit ID to intent, from unit ID to its chased/escorted unit ID, and from unit ID to the array of all the following unit IDs //
         let unitIdToIntent = {};
@@ -40,7 +23,7 @@ const gameRules = [
         // Loop over each intent to populate the maps unitIdToIntent and unitIdToNextUnitId //
         for ( let intentId in round.intents ) {
             let intent = round.intents[ intentId ];
-            if ( intent.outcome === Intent.Outcome.Pending && intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) { // whoever was denied already is not part of a loop //
+            if ( intent.step.nextCell.currentUnit && intent.step.nextCell.currentUnit !== intent.unit ) {
                 unitIdToIntent[ intent.unit.id ] = intent;
                 unitIdToNextUnitId[ intent.unit.id ] = intent.step.nextCell.currentUnit.id;
             }
@@ -147,16 +130,16 @@ const gameRules = [
                 let intents = targetIdToIntents[ targetId ];
                 if ( intents.some( function( intent ) { return targetIdToIntents[ intent.unit.id ]; } ) ) continue;
 
-                // The target can be captured only if a single player wants it. Its owner counts too, because that is a defence //
-                let owner = intents[ 0 ].step.nextCell.currentUnit.currentPlayer;
-                let isContested = intents.some( function( intent ) { return intent.unit.currentPlayer !== intents[ 0 ].unit.currentPlayer; } );
+                // Count how many units of each player want the target. Its owner counts too, because that is a defence //
+                let owner = intents[ 0 ].step.nextCell.currentUnit.currentPlayer, numbers = {};
+                for ( let intent of intents ) numbers[ intent.unit.currentPlayer.id ] = ( numbers[ intent.unit.currentPlayer.id ] || 0 ) + 1;
+                let isAttacked = intents.some( function( intent ) { return intent.unit.currentPlayer !== owner; } );
+                let wins = function( playerId ) { return 2*numbers[ playerId ] > intents.length; }; // more than all the others together //
+                let isLost = Object.keys( numbers ).some( function( id ) { return id !== owner.id && wins( id ); } );
                 for ( let intent of intents ) {
-                    let isDefence = intent.unit.currentPlayer === owner;
-                    if ( isContested === isDefence ) {
-                        intent.granted(); // either a defence against somebody, or an attack without any obstacle. Many units of the same player can capture together //
-                    } else {
-                        intent.deniedBy( isDefence ? Intent.DenyReason.MovementBlock : Intent.DenyReason.ConversionBlock );
-                    }
+                    let player = intent.unit.currentPlayer;
+                    if ( player === owner ? isAttacked && !isLost : wins( player.id ) ) intent.granted();
+                    else intent.deniedBy( player === owner ? Intent.DenyReason.MovementBlock : Intent.DenyReason.ConversionBlock );
                 }
                 isAnythingDecided = true;
             }

@@ -100,11 +100,11 @@ def train(output: str, options: dict, epochs: int, games: int, workers: int, rou
 
     torch.set_num_threads(1)  # the network is so small that many threads only wait for each other
     torch.manual_seed(int(options["seed"]))
-    model = ActorCritic()
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, eps=1e-5)
     log: list = []
     start = time.time()
     with GameBatch(games, workers, max_rounds, options) as batch:
+        model = ActorCritic(batch.description["observationSize"])
+        optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, eps=1e-5)
         for epoch in range(1, epochs + 1):
             # The steps get smaller and smaller, so that the model settles down
             optimizer.param_groups[0]["lr"] = learning_rate * max(0.1, 1 - (epoch - 1) / epochs)

@@ -46,7 +46,8 @@ class BatchState(NamedTuple):
     games: np.ndarray         # [units]: index of the game
     players: np.ndarray       # [units]: index of the owner, among the External players
     units: np.ndarray         # [units]: index of the unit, which never changes during a game
-    observations: np.ndarray  # [units, 140]: what each unit knows (zeros and ones)
+    turning: np.ndarray       # [units]: 1 if the unit has spent the last round to turn
+    observations: np.ndarray  # [units, observationSize]: what each unit knows (zeros and ones)
 
 
 class _Worker:
@@ -81,12 +82,13 @@ class _Worker:
         game_indexes = self._read("<u2", units)
         unit_indexes = self._read("<u2", units)
         player_indexes = self._read("u1", units)
+        turning = self._read("u1", units)
         results = self._read("u1", games * players).reshape(games, players)
         outcomes = self._read("u1", games)
         size = self.description["observationSize"]
         observations = self._read("u1", units * size).reshape(units, size)
         return BatchState(outcomes, results, unit_counts, game_indexes, player_indexes,
-                          unit_indexes, observations)
+                          unit_indexes, turning, observations)
 
     def send(self, actions: np.ndarray) -> None:
         try:

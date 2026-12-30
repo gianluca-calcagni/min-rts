@@ -210,6 +210,12 @@ class Bot { // A computer player. It decides the next step of its units accordin
         for ( let heading = -1; heading < 6; ++heading ) {
             observation.push( heading === lastHeading );
         }
+
+        // Describe where each unit in sight is looking with six more numbers for each cell //
+        observedCellIds.forEach( function( cellId ) {
+            let cellUnit = visibleCellIds[ cellId ] && bot.unitsByCell[ cellId ];
+            orderedDirValues.forEach( function( direction ) { observation.push( cellUnit && cellUnit.direction === direction ); } );
+        } );
         return observation.map( function( isTrue ) { return isTrue ? 1 : 0; } );
     }
     getObservedCellIds( position ) { // Gets the IDs of the cells up to two steps away: first the given one, then each ring in clockwise order //

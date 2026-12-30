@@ -1,31 +1,35 @@
+diff --git a/python/minrts/game_batch.py b/python/minrts/game_batch.py
+index 01c9548..47dad96 100644
 --- a/python/minrts/game_batch.py
 +++ b/python/minrts/game_batch.py
-@@ -46,6 +46,7 @@
-     games: np.ndarray         # [units]: index of the game
+@@ -47,6 +47,7 @@ class BatchState(NamedTuple):
      players: np.ndarray       # [units]: index of the owner, among the External players
      units: np.ndarray         # [units]: index of the unit, which never changes during a game
+     turning: np.ndarray       # [units]: 1 if the unit has spent the last round to turn
 +    captures: np.ndarray      # [units]: units just captured by its player, up to two steps away from it
-     observations: np.ndarray  # [units, 140]: what each unit knows (zeros and ones)
+     observations: np.ndarray  # [units, observationSize]: what each unit knows (zeros and ones)
  
  
-@@ -81,12 +82,13 @@
-         game_indexes = self._read("<u2", units)
+@@ -83,12 +84,13 @@ class _Worker:
          unit_indexes = self._read("<u2", units)
          player_indexes = self._read("u1", units)
+         turning = self._read("u1", units)
 +        captures = self._read("u1", units)
          results = self._read("u1", games * players).reshape(games, players)
          outcomes = self._read("u1", games)
          size = self.description["observationSize"]
          observations = self._read("u1", units * size).reshape(units, size)
          return BatchState(outcomes, results, unit_counts, game_indexes, player_indexes,
--                          unit_indexes, observations)
-+                          unit_indexes, captures, observations)
+-                          unit_indexes, turning, observations)
++                          unit_indexes, turning, captures, observations)
  
      def send(self, actions: np.ndarray) -> None:
          try:
+diff --git a/python/minrts/rollout.py b/python/minrts/rollout.py
+index bc95e16..60900e4 100644
 --- a/python/minrts/rollout.py
 +++ b/python/minrts/rollout.py
-@@ -3,7 +3,7 @@
+@@ -3,7 +3,7 @@ Experience for the training: what the units knew, what they did, and how good it
  
  It is independent multi-agent learning with shared parameters (known as IPPO): each unit
  is an agent with its own sequence of rounds. A part of the reward belongs to its whole team,
@@ -34,7 +38,7 @@
  The advantages are estimated with GAE (Schulman, 2015) along the sequence of each unit,
  so nothing leaks from one unit to another.
  """
-@@ -16,7 +16,7 @@
+@@ -16,7 +16,7 @@ from .game_batch import DEFEAT, OVER, PLAYING, STOPPED, VICTORY, BatchState, Gam
  
  # The rewards are about 1 or less at each round, because a network learns badly from big numbers
  TEAM_REWARD = 0.05    # for each unit gained by the team, compared with the average of its rivals
@@ -43,7 +47,7 @@
  RESULT_REWARD = 5.0   # for whoever wins. Whoever loses pays the same
  
  
-@@ -29,7 +29,7 @@
+@@ -29,7 +29,7 @@ class Experience(NamedTuple):
      returns: np.ndarray
  
  
@@ -52,13 +56,15 @@
      """What each unit earned by going from a state to the next one (see get_next_rows)."""
      games, players = next_state.results.shape
      owners = state.games * players + state.players
-@@ -45,13 +45,9 @@
+@@ -45,15 +45,9 @@ def get_rewards(state: BatchState, actions: np.ndarray, next_state: BatchState,
      # The unit: it was captured if it has changed owner
      rewards[(next_rows < 0) & (next_state.outcomes[state.games] == PLAYING)] -= CAPTURE_REWARD
  
 -    # It captured another one if the enemy in front of it has become a friend. All those that
--    # attacked together earn the same. It works only if a unit can see the cells next to it
+-    # attacked together earn the same, but whoever was only turning towards the enemy has not
+-    # attacked. It works only if a unit can see the cells next to it
 -    rows = np.nonzero((next_rows >= 0) & (actions > 0))[0]
+-    rows = rows[next_state.turning[next_rows[rows]] == 0]
 -    cells = 7 * actions[rows]  # each cell has seven numbers: see "Observation space" in ARCHITECTURE.md
 -    was_enemy = state.observations[rows, cells + 2] == 1
 -    is_friend = next_state.observations[next_rows[rows], cells + 1] == 1
@@ -69,7 +75,7 @@
      return rewards
  
  
-@@ -97,7 +93,7 @@
+@@ -99,7 +93,7 @@ def collect(batch: GameBatch, act: Callable, rounds: int, gamma: float = 0.99, l
          actions, log_probs, values = act(state.observations)
          next_state = batch.step(actions)
          next_rows = get_next_rows(state, next_state)
@@ -78,14 +84,17 @@
          # A game that is stopped has no end: what would have come next is worth about the same
          rewards += gamma * values * (next_state.outcomes[state.games] == STOPPED)
          steps.append((state.observations, actions, log_probs, values, rewards, next_rows))
+diff --git a/python/tests/test_rollout.py b/python/tests/test_rollout.py
+index ecf6f76..ca37e64 100644
 --- a/python/tests/test_rollout.py
 +++ b/python/tests/test_rollout.py
-@@ -11,22 +11,20 @@
+@@ -11,33 +11,25 @@ def _create_state(outcomes, results, unit_counts, units):
      """The units are a list of (game, player, unit)."""
      games, players, indexes = np.array(units).T
      return BatchState(np.array(outcomes), np.array(results), np.array(unit_counts), games, players, indexes,
--                      np.zeros((len(units), 140), dtype="u1"))
-+                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"))
+-                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"))
++                      np.zeros(len(units), dtype="u1"), np.zeros(len(units), dtype="u1"),
++                      np.zeros((len(units), 140), dtype="u1"))
  
  
 -# Two games with two players. The first game goes on, and the unit 5 captures the unit 7.
@@ -107,20 +116,35 @@
      team, result = 2 * TEAM_REWARD, RESULT_REWARD
      np.testing.assert_allclose(rewards, [team + CAPTURE_REWARD, -team, -team - CAPTURE_REWARD, team + result, -team - result])
  
+ 
+-def test_no_reward_for_turning_towards_a_captured_unit():
+-    # Another unit has captured the enemy, while the unit 5 was only turning towards it
+-    turning = np.array([1, 0, 0, 0, 0])
+-    rewards = get_rewards(_STATE, _ACTIONS, _NEXT_STATE._replace(turning=turning), get_next_rows(_STATE, _NEXT_STATE))
+-    np.testing.assert_allclose(rewards[0], 2 * TEAM_REWARD)
+-
+-
+ def test_sequence_of_each_unit():
+     # The captured unit starts another sequence, and nothing continues after the end of a game
+     assert get_next_rows(_STATE, _NEXT_STATE).tolist() == [0, 2, -1, -1, -1]
+diff --git a/server_cli.js b/server_cli.js
+index e620b13..dab97cc 100644
 --- a/server_cli.js
 +++ b/server_cli.js
-@@ -197,7 +197,7 @@
+@@ -197,7 +197,7 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
          while ( true ) {
              let state = batch.getState();
              let unitsNumber = state.gameIndexes.length;
--            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.results, state.outcomes, state.observations ].map( function( numbers ) {
-+            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.capturesNearby, state.results, state.outcomes, state.observations ].map( function( numbers ) {
+-            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.results, state.outcomes, state.observations ].map( function( numbers ) {
++            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.capturesNearby, state.results, state.outcomes, state.observations ].map( function( numbers ) {
                  return Buffer.from( numbers.buffer, numbers.byteOffset, numbers.byteLength );
              } ) ) );
              let actions = read( unitsNumber );
+diff --git a/src/server/gameBatch.js b/src/server/gameBatch.js
+index 18fb3a6..ae7369a 100644
 --- a/src/server/gameBatch.js
 +++ b/src/server/gameBatch.js
-@@ -49,6 +49,10 @@
+@@ -49,6 +49,10 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
          console.assert( unit && Number.isInteger(heading), "Invalid argument found on method", this, unit, heading );
          return unit.currentCell.getAdjacentCells()[ this.#headings[ heading ] ];
      }
@@ -131,23 +155,23 @@
      getFriendlyTargets( round ) { // Gets the set of the cells targeted by the units of this player during a round //
          console.assert( round, "Null argument found on method", this, round );
          let targets = new Set();
-@@ -120,6 +124,7 @@
- 
+@@ -129,6 +133,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
      // STATIC PROPERTIES //
-     static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows
+     static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows, without the directions
+     static DIRECTIONS_SIZE = 114;  // numbers that describe where the units in sight are looking
 +    static CAPTURE_DISTANCE = 2;   // steps between a captured unit and the units that may have helped
      static ACTIONS_NUMBER = 7;     // the first action is to hold, the others are the six headings in clockwise order
      static Outcome = Object.freeze({
          "Playing": 0, /* the game goes on */
-@@ -248,6 +253,7 @@
-             gameIndexes: new Uint16Array( this.#actors.length ),   // for each unit
+@@ -259,6 +264,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
              playerIndexes: new Uint8Array( this.#actors.length ),  // for each unit
              unitIndexes: new Uint16Array( this.#actors.length ),   // for each unit. It never changes during a game
+             areTurning: new Uint8Array( this.#actors.length ),     // for each unit: 1 if it has spent the last round to turn, so it has neither attacked nor defended
 +            capturesNearby: new Uint8Array( this.#actors.length ), // for each unit: number of units that its player has just captured close to it. The unit itself does not count
-             observations: new Uint8Array( this.#actors.length*GameBatch.OBSERVATION_SIZE )
+             observations: new Uint8Array( this.#actors.length*this.observationSize )
          };
          let index = 0;
-@@ -256,11 +262,16 @@
+@@ -267,12 +273,17 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
              game.players.forEach( function( player ) {
                  if ( !player.isPlaying() ) return;
                  let friendlyTargets = player.getFriendlyTargets( round );
@@ -160,14 +184,17 @@
                      state.gameIndexes[ index ] = gameIndex;
                      state.playerIndexes[ index ] = player.index;
                      state.unitIndexes[ index ] = game.unitIndexes[ unitId ];
--                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*GameBatch.OBSERVATION_SIZE );
-+                    player.observe( unit, round, friendlyTargets, state.observations, index*GameBatch.OBSERVATION_SIZE );
+                     state.areTurning[ index ] = round.intents[ unitId ]?.denyReason === Intent.DenyReason.Turning ? 1 : 0;
+-                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*this.observationSize, this.observationSize > GameBatch.OBSERVATION_SIZE );
++                    player.observe( unit, round, friendlyTargets, state.observations, index*this.observationSize, this.observationSize > GameBatch.OBSERVATION_SIZE );
                      ++index;
                  }
-             } );
+             }, this );
+diff --git a/tests/tests.js b/tests/tests.js
+index 3fc59c5..6367ffc 100644
 --- a/tests/tests.js
 +++ b/tests/tests.js
-@@ -2463,6 +2463,16 @@
+@@ -2600,6 +2600,16 @@ T.test( "GameBatch — games that start from a chosen position", function() {
      batch.play( new Uint8Array( [ 2, 0, 0, 0, 0, 0, 0, 0 ] ) );
      T.assertEqual( batch.getState().outcomes.join(), "1,0,0", "the first game is over, because no enemy is left" );
  
@@ -181,6 +208,6 @@
 +    batch.play( new Uint8Array( 15 ) );
 +    T.assertEqual( batch.getState().capturesNearby.some( Boolean ), false, "nothing new during the next round" );
 +
-     // Mistakes //
-     function getError( action ) {
-         try { action(); } catch ( e ) { return e.message; }
+     // A unit that must turn before it can attack //
+     let position = createPosition( [ [ 0, 0, "p1" ], [ 1, 0, "p2" ] ], [] );
+     position.units[ 0 ].direction = Step.Direction.West;

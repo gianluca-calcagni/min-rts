@@ -58,7 +58,7 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
         }
         return targets;
     }
-    observe( unit, round, friendlyTargets, observations, start ) { // Writes what a unit knows into a list of numbers, all equal to zero, from a given position on //
+    observe( unit, round, friendlyTargets, observations, start, hasDirections = false ) { // Writes what a unit knows into a list of numbers, all equal to zero, from a given position on //
         console.assert( unit && round && friendlyTargets && observations && Number.isInteger(start), "Null argument found on method", this, unit, round, friendlyTargets, observations, start );
         /* REMARK: the result must always be the same as Bot.getObservation(), which starts from the messages of the server. See tests.js */
         let sight = this.#sights[ unit.sight ]?.[ unit.currentCell.id ] || this.#lookFrom( unit.currentCell, unit.sight );
@@ -92,6 +92,13 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
         // Describe the last step of this unit with seven more numbers: either it held, or its heading //
         let lastIntent = BatchPlayer.getIntent( round, unit.id );
         observations[ start + 7*sight.cells.length + ( lastIntent && this.#directionIndexes[ lastIntent.step.direction ] || 0 ) ] = 1;
+
+        // Describe where each unit in sight is looking with six more numbers for each cell, only if the units have a direction //
+        if ( !hasDirections ) return;
+        sight.cells.forEach( function( cell, index ) {
+            let direction = sight.areVisible[ index ] && cell.currentUnit?.direction;
+            if ( direction ) observations[ start + GameBatch.OBSERVATION_SIZE + 6*index + this.#directionIndexes[ direction ] - 1 ] = 1;
+        }, this );
     }
     #lookFrom( cell, steps ) { // Finds what can be observed from a cell, within a number of steps: first the cell itself, then each ring in clockwise order //
         /* What is more than two steps away has no place in the observation */
@@ -108,6 +115,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     playersNumber; // number of External players in each game
     maxRounds;     // number of rounds after which a game is stopped
     rules;         // the rules of all the games
+    observationSize; // numbers that describe what a unit knows: they are more if the units have a direction
     positions;     // list of the positions where the games start from. If it is empty, each game starts as usual
     #settings;     // the GameSettings of all the games
     #archive;      // where to record the games, if the settings ask for it
@@ -119,7 +127,8 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     #unitCounts;   // Uint16Array: for each player of each game, the number of its units at the end of the last round
 
     // STATIC PROPERTIES //
-    static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows
+    static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows, without the directions
+    static DIRECTIONS_SIZE = 114;  // numbers that describe where the units in sight are looking
     static ACTIONS_NUMBER = 7;     // the first action is to hold, the others are the six headings in clockwise order
     static Outcome = Object.freeze({
         "Playing": 0, /* the game goes on */
@@ -140,6 +149,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         this.playersNumber = settings.getList( "players" ).filter( function( type ) { return type === Gamer.Type.External; } ).length;
         this.maxRounds = maxRounds;
         this.rules = rules;
+        this.observationSize = GameBatch.OBSERVATION_SIZE + ( settings.getTuning().front < 6 ? GameBatch.DIRECTIONS_SIZE : 0 );
         this.#archive = archive;
         this.positions = positions;
         if ( this.playersNumber === 0 || settings.getList( "players" ).includes( Gamer.Type.Human ) ) throw new Error( "In a training, the players are either External or computer players" );
@@ -248,7 +258,8 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
             gameIndexes: new Uint16Array( this.#actors.length ),   // for each unit
             playerIndexes: new Uint8Array( this.#actors.length ),  // for each unit
             unitIndexes: new Uint16Array( this.#actors.length ),   // for each unit. It never changes during a game
-            observations: new Uint8Array( this.#actors.length*GameBatch.OBSERVATION_SIZE )
+            areTurning: new Uint8Array( this.#actors.length ),     // for each unit: 1 if it has spent the last round to turn, so it has neither attacked nor defended
+            observations: new Uint8Array( this.#actors.length*this.observationSize )
         };
         let index = 0;
         this.#games.forEach( function( game, gameIndex ) {
@@ -260,20 +271,22 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
                     state.gameIndexes[ index ] = gameIndex;
                     state.playerIndexes[ index ] = player.index;
                     state.unitIndexes[ index ] = game.unitIndexes[ unitId ];
-                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*GameBatch.OBSERVATION_SIZE );
+                    state.areTurning[ index ] = round.intents[ unitId ]?.denyReason === Intent.DenyReason.Turning ? 1 : 0;
+                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*this.observationSize, this.observationSize > GameBatch.OBSERVATION_SIZE );
                     ++index;
                 }
-            } );
-        } );
+            }, this );
+        }, this );
         return state;
     }
     getDescription() { // Gets what a training program must know before the first round //
         return {
             gamesNumber: this.gamesNumber,
             playersNumber: this.playersNumber,
-            observationSize: GameBatch.OBSERVATION_SIZE,
+            observationSize: this.observationSize,
             actionsNumber: GameBatch.ACTIONS_NUMBER,
             maxRounds: this.maxRounds,
+            ...this.#settings.getTuning(),
             rules: Rule.getFingerprint( this.rules )
         };
     }

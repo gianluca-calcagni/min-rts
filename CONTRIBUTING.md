@@ -79,10 +79,11 @@ For JavaScript, a single `tests/tests.js` file containing:
 - One unit moving to an empty cell: granted
 - Unit attacking enemy: conversion happens
 - Unit attacking enemy that's also being attacked by a third player: both attacks denied
-- Unit defending a friendly unit: defense blocks the attacker
+- Unit defending a friendly unit: defense blocks the attacker, and with the option `majority` it does not block two of them
 - Cascading movements (A moves to B's cell, B moves away)
 - All combinations of the above
-- The any-order principle: on crowded random rounds, whoever is captured is wanted by a single player, and the order of the units never matters
+- Directions: a unit steps only into the cells in front of it, and a unit that is turning neither attacks nor defends
+- The any-order principle: on crowded random rounds, whoever holds each cell is what we get by trying all the orders, with both variants of the principle
 
 **High priority** (coordinate math):
 - `Compass.rotateByMultipleSextants()` for all 6 rotations

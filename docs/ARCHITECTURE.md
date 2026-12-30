@@ -293,6 +293,7 @@ The server never trusts a client: it knows the player from its seat, it ignores 
                                           // Computed by a per-recipient swap, so that every client
                                           // always sees its own pieces as "self". The stylesheet
                                           // decides the colours.
+            direction: string | null,     // where the unit looks (Step.Direction value), or null if it has no direction
             currentIntentDirection:       // direction string (Step.Direction value) or null
                 string | null,            // only populated with the ShowIntents cheat, since the queued
                                           // intents of the human player are known by the client only
@@ -343,6 +344,7 @@ The server never trusts a client: it knows the player from its seat, it ignores 
 | `"Moved"` | Unit moved to `(toX, toY)` — intent was granted, unit changed cells |
 | `"Held"` | Unit held position — intent was granted, unit stayed |
 | `"Defended"` | Unit defended a friendly unit from an attack — intent was granted, unit stayed |
+| `"Turned"` | Unit spent the round to turn, because it was not looking where it wanted to go |
 | `"Captured"` | Unit converted another unit — intent was granted, unit stayed |
 | `"Converted"` | Unit was converted to a new player — shows `previousFaction`, `newFaction` and `attackerUnitId`. Its `from`, `to` and `direction` are those of the attacker |
 | `"DeniedLoop"` | Unit's intent was denied due to circular loop |
@@ -405,17 +407,51 @@ Events are calculated by `GameEvent.getEventsOfRound()` in `utils.js`, starting 
 
 All the units act at the same time, so nobody can have an advantage for going first. What happens in a round is decided by one principle:
 
-> **An intent is granted only if it would be granted in any order of execution.**
+> **Imagine the units acting in every possible order. A result happens only if enough orders lead to it, otherwise nothing changes.**
 
-Whatever depends on who goes first is denied. The principle is applied in a loop: each intent that is resolved can make some others certain, and the loop ends when all of them are resolved. It has these consequences:
+How many orders are enough is the only thing to choose, and there are two variants. The host decides with the option `majority`:
+
+| Variant | Option | Enough means | A unit is captured if |
+|---|---|---|---|
+| **The majority** | `majority=true`, the default **(PO)** | more than half of the orders | its attackers are more than its defenders and the rival attackers together |
+| **The unanimity** | `majority=false` | all the orders | nobody defends it, and nobody else attacks it |
+
+In both of them nobody really goes first, so nobody gains from it. The principle is applied in a loop: each intent that is resolved can make some others certain, and the loop ends when all of them are resolved. It has these consequences:
 
 1. **A free cell** is entered by the only unit that wants it. If they are two or more, nobody enters, even if they are friends.
 2. **A cell about to be left** counts as free, because by then its unit has certainly gone.
 3. **A circle** of units that step into each other is denied: each one would need another to go first.
-4. **A unit** that stays in its cell is captured if a single player wants it, and this player is not its owner. A friend that steps into it is a defence, so it counts as somebody who wants it. When many units of the same player attack it, all of them are granted, because the result is the same in any order.
+4. **A unit** that stays in its cell can be captured by a player who is not its owner. A friend that steps into it is a defence, so it counts as somebody who wants it. This is the only consequence that depends on the variant: see the table above. When many units of the same player capture it, all of them are granted, because the result is the same.
 5. **Nothing is decided too early**: whoever steps into a unit could be captured in the meanwhile, and its intent would vanish. The unit is decided only when it is known who is left.
 
 Only one choice does not come from the principle: a unit that can leave always escapes from its attackers, because the moves are resolved before the captures.
+
+#### The direction of the units
+
+It is optional, and by default there is none. The options `front` and `turn` give a direction to each unit:
+
+- A unit can step only into the cells **in front** of it, which are 1, 3 or 5: the one where it looks, and those on its sides. After that, it looks where it wanted to go, even if it was stopped.
+- To go anywhere else, it spends the round to turn, by `turn` sixths of a circle at most. In that round it wants no cell, so it is not a contestant: it neither attacks, nor defends, nor blocks anybody.
+- At the start a unit has no direction, and the first one is free. So nobody has an advantage from the way it was placed.
+- A captured unit keeps its direction. Everybody who sees a unit knows where it looks.
+
+It happens before everything else, and it depends on one unit at a time, so the order does not matter and the outcome is still unique.
+
+#### The exact definition
+
+**(PO)** Each wanted cell is a **contest**. Imagine its contestants acting in every possible order, first come, first served: each order gives one result. With the majority, the result of **more than half** of the orders happens. With the unanimity, the result of **all** of them. If there is none, nothing changes.
+
+- **Contestants** are the units that want to step into the cell. A unit that just holds is not one.
+- **A result** is who holds the cell. For a free cell it is a unit. For an occupied cell it is a player, because friends that attack together want the same thing.
+- **The sequence**: circles first, each one as a single contest, then the free cells, then the occupied ones. An occupied cell waits until the fate of all its contestants is known.
+
+There is always exactly one outcome. Each unit wants one cell only, so without the circles no contest waits for itself: each one is settled once, and the sequence among them does not matter. Two results cannot both have more than half of the orders, so the result of a contest is unique too. There is no need to try the orders, because each of the *n* contestants comes first in 1/*n* of them: a player with *k* contestants wins if *k* > *n* − *k* with the majority, and if *k* = *n* with the unanimity.
+
+**Free cells and circles** are the same in both variants. A contestant for a free cell wins only if it is alone, because each of two contestants has exactly half of the orders. Turning a circle turns each result into another one equally likely, so none has more than half.
+
+The results must be counted, not the intents: in a circle of three rivals each attack succeeds in 2/3 of the orders, but no order lets all of them succeed.
+
+In one detail the rules are stricter than the definition: a defence that nobody needed is marked as denied, although its owner wins in all the orders. Nothing changes on the board.
 
 This principle and the next one, "Zero-knowledge with fairness", are what makes the game fair: the first one decides what happens, the second one who knows it. The any-order principle is applied by `rules.js` (see "Rules", Section 4). The rules written by others can ignore it: the laboratory tells if the order of the units matters.
 
@@ -433,7 +469,7 @@ In detail:
     - if that cell is empty, all the others that wanted it
     - if the unit was attacking, the other players that wanted the same target.
 
-    When a group stops a unit, all its members count, because each of them would have been enough: by the any-order principle, any of them could have gone first.
+    When a group stops a unit, all its members count, because any of them could have gone first: by the any-order principle, nobody is more responsible than the others.
 
     With a sight of two steps or more, they are always in sight. With a shorter one, their cells are in `Unit.revealedCells`. Whoever wanted the same cell without any effect, because it was captured or because it was going around in a circle, stays unknown. The event of a lost unit is always sent too, even if the unit and its attacker are out of sight.
 3. **Zero-knowledge**: a player does not know anything else. In particular, there is no trace of the units that have left the sight, nor of the attackers out of sight.
@@ -500,6 +536,9 @@ One JSON object per line. The file extension is `.jsonl`. Each line is independe
     "carvings": 1,
     "seed": 42,
     "unknownHoles": false,
+    "majority": true,
+    "front": 6,
+    "turn": 3,
     "rules": "f7a9ab2e"
   },
   "players": [
@@ -542,7 +581,7 @@ All coordinates are **global** (server-side canonical). Player origins, rotation
 
 Each round includes a **complete unit snapshot** (all units, their current positions and ownership) plus the **intents with outcomes**. Complete snapshots enable random-access scrubbing in the replay viewer without sequential replay from round 0. With 40 units, each round takes about 7 KB: a game of 400 rounds is a file of less than 3 MB, which becomes 15 times smaller when compressed.
 
-A unit can have two more fields. `sight` is the number of steps that it sees, and it is missing if they are two. `revealedCells` is the list of the cells that it knows without seeing them, and it is missing if there are none. The older recordings have neither, because the sight was always two steps.
+A unit can have three more fields. `direction` is where it looks, and it is missing if it has no direction. `sight` is the number of steps that it sees, and it is missing if they are two. `revealedCells` is the list of the cells that it knows without seeing them, and it is missing if there are none. The older recordings have none of them, because the units had no direction and the sight was always two steps.
 
 `rules` is the fingerprint of the rules (see Section 4). If they change during the game, the first round that follows the new ones has the field `rules` too.
 
@@ -599,21 +638,21 @@ A player can read all the messages of the server through the DevTools, even if t
 
 ## 4. Rules
 
-The rules are the list `gameRules` in `rules.js`, and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants or denies some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order.
+The rules are the list `gameRules` in `rules.js`, and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants or denies some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order. The rules can be tuned without changing the file: `Round.tuning` contains the options `majority`, `front` and `turn`, chosen by the host. Only the rules `Attacks` and `Facing` use them. Their default values are in `Round.DEFAULT_TUNING`.
 
 The list also contains exactly one `Sight`: a function that gets how many steps away a unit can see, from what the unit has just done. The server asks it once per round for each unit (`Unit.look()`), and everybody else receives the answer: the messages and the recordings carry the number of steps, so neither the bots, nor Python, nor the pages know the rule.
 
 They can be replaced at any time, even during a game, since a round does not remember anything about the rules of the previous one:
 
 1. `Rule.read( text )` runs the text of the file and gets its list of rules. It is the text of a program, so only the host can choose it: no message can change the rules.
-2. `Rule.check()` plays five small games with random orders. If anything goes wrong, or if some intent is left undecided, the new rules are refused and the previous ones stay.
+2. `Rule.check()` plays six small games with random orders, each one with different options. If anything goes wrong, or if some intent is left undecided, the new rules are refused and the previous ones stay.
 3. `GameServer.changeRules( text )` gives them to all the games, which follow them from their next round on.
 
 `server_cli.js` does it whenever the file changes (it looks twice per second), and it gives up after 5 seconds if the rules never end. A page can neither watch a file nor stop a script that never ends, so in the tab the host chooses the file again after each change.
 
 The rules should be fair, but nothing forces them to be: `Rule.check()` only looks for mistakes, while `FairnessCheck` tells if anybody has an advantage. It uses maps of the shape `Rhombus`, because a hexagon that crosses its own borders is different from its mirror image. How to write a rule is described in RULES_GUIDE.md.
 
-`Rule.getFingerprint()` gives eight characters that depend on the names and on the code of the rules. The recordings and the training write them down, to tell which rules were followed.
+`Rule.getFingerprint()` gives eight characters that depend on the names and on the code of the rules. The recordings and the training write them down, together with the options of the rules, to tell which rules were followed.
 
 ---
 
@@ -632,7 +671,7 @@ A training needs millions of rounds, and the messages would take most of the tim
 
 `GameBatch` (`gameBatch.js`) controls all the players of type `External`. The other players, if any, are the usual computer players. When a game ends, another one starts in its place with the next seed. `GameBatch` (`game_batch.py`) shares the games among many processes, and joins their answers.
 
-**Format.** The first line is a JSON text: `gamesNumber`, `playersNumber`, `observationSize`, `actionsNumber`, `maxRounds`, `rules` (their fingerprint). Then, before each round, the server writes the following numbers (little-endian, without any separator), and it waits for one byte for each unit: its action.
+**Format.** The first line is a JSON text: `gamesNumber`, `playersNumber`, `observationSize`, `actionsNumber`, `maxRounds`, `majority`, `front`, `turn` (the options of the rules), `rules` (their fingerprint). Then, before each round, the server writes the following numbers (little-endian, without any separator), and it waits for one byte for each unit: its action.
 
 | Numbers | Type | Content |
 |---|---|---|
@@ -641,15 +680,16 @@ A training needs millions of rounds, and the messages would take most of the tim
 | N | `uint16` | Game of each unit |
 | N | `uint16` | Index of each unit in its game. It never changes, not even when the unit is captured |
 | N | `uint8` | Player of each unit |
+| N | `uint8` | 1 if the unit has spent the last round to turn |
 | games × players | `uint8` | Result of each player: 0 playing, 1 victory, 2 defeat |
 | games | `uint8` | Outcome of the last round: 0 the game goes on, 1 it was over, 2 it was stopped after `maxRounds` |
-| N × 140 | `uint8` | Observation of each unit |
+| N × `observationSize` | `uint8` | Observation of each unit |
 
 The counts, the results and the outcomes are about the round that has just been played, even if a new game has already taken the place of the old one. The units and the observations are about the next round.
 
 **Performance.** With three players on a map of length 9, random moves and one observation for each unit, an Apple M4 plays about 10,000 rounds per second with one process, and 23,000 with four. With two computer players out of three it plays about 2,000, because they receive real messages.
 
-**Chosen positions.** With the option `positions`, the games start from the positions written in a file, to test a model on a precise situation, such as one unit against three hunters. Each line has the same format as the first line of a recording, but only these fields matter: `type` (`"header"`), `config` (`length`, `shape`, `degreesOfFreedom`), `units` (`x`, `y`, `playerId`, in the order of their indexes), and `holeCells`. Without the latter, the holes depend on the degrees of freedom only. The players are `p1`, `p2` and so on, in the order of the option `players`, and the neutral player is the next one. The other lines are ignored, so a recording is a valid file too. The game with the seed N starts from the position number N modulo the number of positions, counting from 0. All the positions are checked before the first game (`Game.setPosition`).
+**Chosen positions.** With the option `positions`, the games start from the positions written in a file, to test a model on a precise situation, such as one unit against three hunters. Each line has the same format as the first line of a recording, but only these fields matter: `type` (`"header"`), `config` (`length`, `shape`, `degreesOfFreedom`), `units` (`x`, `y`, `playerId`, and optionally `direction`, in the order of their indexes), and `holeCells`. Without the latter, the holes depend on the degrees of freedom only. The players are `p1`, `p2` and so on, in the order of the option `players`, and the neutral player is the next one. The other lines are ignored, so a recording is a valid file too. The game with the seed N starts from the position number N modulo the number of positions, counting from 0. All the positions are checked before the first game (`Game.setPosition`).
 
 **Reproducibility.** The same seed, options and actions always give the same games. During a training the rules never change: `train_ppo.py` follows its own copy of the file.
 
@@ -658,18 +698,20 @@ The counts, the results and the outcomes are about the round that has just been 
 Shared per-unit policy:
 
 ```
-Input (140) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) policy head, Linear(1) value head]
+Input (140 or 254) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) policy head, Linear(1) value head]
 ```
 
-~36K parameters. One forward pass per unit per round. The hidden layers of older models may have another size: `ActorCritic.load()` and `NeuralNetwork` accept any. All the units of all the players share the same weights.
+~36K parameters, or 51K with the directions. One forward pass per unit per round. The hidden layers of older models may have another size: `ActorCritic.load()` and `NeuralNetwork` accept any. All the units of all the players share the same weights.
 
-### Observation space (140 dimensions)
+### Observation space (140 dimensions, or 254 with the directions)
 
-For each unit, the observation is its local 2-hop hex neighborhood (19 cells) plus its previous direction.
+For each unit, the observation is its local 2-hop hex neighborhood (19 cells), plus the direction of its previous step, plus the directions of the units if they have one.
 
 **Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`. Neutral units count as enemies. The cells that the unit cannot see are fog. With a sight longer than two steps, whatever is farther is ignored.
 
-**Previous direction (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}`. `+7 = 140`. The units that have just been captured have the direction of their attacker.
+**Previous step (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}`. `+7 = 140`. The units that have just been captured have the direction of their attacker.
+
+**Where the units look (6 features per cell):** with the option `front`, one-hot over `{NE, E, SE, SW, W, NW}` for the unit in each cell, itself included. All zeros if the unit is out of sight, or if it has never chosen a direction. `19 × 6 = 114`, `140 + 114 = 254`. They come after all the other numbers, so an older model can still play: it reads the first 140 and it ignores the others. Without the option `front`, the training does not send them.
 
 **Local frame.** The order of the cells and the directions follow the point of view of the player, with its rotation and its mirror. This lets all the players share one policy: what the policy learns as "move forward" always means "toward the center of the map", regardless of the corner where the player started from. Without it, the agents of an early training only marched in a straight line.
 
@@ -686,7 +728,7 @@ A unit that tries to enter a hole holds. On the contrary, the server would look 
 
 ### Reward
 
-At each round, `rollout.py` gives to each unit a small share of what its player has gained, a personal reward for what it has captured or for being captured, and the final result. The numbers, their reasons, and what they really pay for are in [experiments/1-baseline](../experiments/1-baseline/README.md).
+At each round, `rollout.py` gives to each unit a small share of what its player has gained, a personal reward for what it has captured or for being captured, and the final result. Whoever was only turning towards a captured unit earns nothing for it: the engine tells who was, so Python does not need to know the rules. The numbers, their reasons, and what they really pay for are in [experiments/1-baseline](../experiments/1-baseline/README.md).
 
 A game that is stopped after `maxRounds` has no result: the training assumes that its future was worth as much as its present, so that a model gains nothing by wasting time.
 
@@ -761,6 +803,8 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
+| The direction of the units is an option, off by default **(PO)** | See "The direction of the units" in Section 1. The front has an odd number of cells, or all of them, so that left and right are equal. A slow turn (`turn` less than 3) breaks that symmetry when a unit goes straight back. It is allowed, because an experiment can need it, and the laboratory reports it. The commands do not change: whoever wants to go back starts to turn. The first version was a file of rules in experiments/7-ideas-for-rules: it is the same as `front=3 turn=1`. |
+| The majority is the default, and the unanimity is an option **(PO)** | See "The any-order principle" in Section 1. With the unanimity one defender stops any number of attackers, so a gate or a well-organised group can resist forever. With the majority numbers count, and an attack can need many units. Until December 2026 the unanimity was the only variant: the older recordings do not have the field `majority`, and they follow it. It is an option rather than a second file of rules, because a single number changes: how many orders are enough. |
 | The any-order principle **(PO)** | See Section 1. It is the basis of a fair game, as zero-knowledge with fairness is for what the players know. Until December 2026 the rules decided a unit while the fate of one of its attackers was still unknown, so a defence could be broken by stepping into an attacker. It was a mistake, not a tactic. |
 | All the units that capture together are granted | Until December 2026 the rules granted only the first one of the list. The unit changed side anyway, but which intent was granted depended on the order. The messages and the recordings still name a single attacker, because there is room for one: it is only a description, and it decides nothing. |
 | The neutral units are `Passive` | They are a fixed incentive that shapes the positioning. Neutral units that move randomly would add variance, without anything to learn from it. |
