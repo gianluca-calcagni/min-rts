@@ -51,7 +51,6 @@ The names of the colours exist in the `:root` block of `style.css` only. There, 
 | Second enemy | Reddish purple | `#CC79A7` | The third competing player in a 3-player game |
 | Selection | White | `#FFFFFF` | Ring around the selected pieces, and selection box |
 | Neutral | Silver | `#C0C0C0` | Rim of the neutral resource units, on a dark stone (the Passive "Resource" gamer). Never swapped. Not part of the Bang Wong palette. |
-| Beacon | White | `#FFFFFF` | Light on the rim of a piece, on the side where it looks. Only if the units have a direction |
 | Order | Yellow | `#F0E442` | What a piece is about to do, and nothing else on the board. Also the titles of the How To Play page |
 | Worked | Light green | `#2FC79A` | A piece has just captured or defended the next one. The moves do not need it: their trail has the colour of the piece. It is a lighter shade of the bluish green of the palette, which is too dark for this floor |
 | Stopped | Pale grey | `#D9D2C8` | The last order of a piece was denied. Also the empty cells that nobody could enter |
@@ -128,7 +127,7 @@ What the player needs to see, in priority order:
 ### Settled choices
 
 - **The button that starts a game** says what it is going to do: "Play locally" as long as there is no address of a server, "Connect" otherwise.
-- **How To Play** is a separate page (`instructions.html`), opened in a new tab by the button in the header.
+- **How To Play** is a separate page (`instructions.html` of the module), opened in a new tab by the button in the header.
 - **Game over** is a banner in place of the stats in the header, never a pop-up: "You won · round N" in the colour of a gain, or "You were converted · round N" in the colour of a loss. The game stops for that player, and the button "New game" is highlighted.
 - **Refreshing the page** resumes the game, as long as its server is running. The button "New game" is always in the header, and it starts a new one on the same server.
 - **The number of selected pieces** is not shown: it is not worth the space in the header.
@@ -146,8 +145,9 @@ The page of the game has only three parameters, listed in README.md: which serve
 The server page (`server_cli.html`) is a tool rather than a part of the game, so it is plain: the options of the next games on the left, the running games and the terminal on the right. It never shows what happens inside a game, so that a player cannot learn anything from it.
 
 Design rules:
-- Each field and each button executes a command of the terminal, which is printed as if the host had written it. Hence the page teaches its own commands, and it can do nothing more than `server_cli.js`. The only exception is "Change the rules": a page cannot open a file by its name, so there is no command for it. The result is printed anyway.
+- Each field and each button executes a command of the terminal, which is printed as if the host had written it. Hence the page teaches its own commands, and it can do nothing more than `server_cli.js`. The only exception is "Reload the rules": `server_cli.js` does it by itself, so there is no command for it. The result is printed anyway.
 - The options are saved in the URL of the page, only when different from the default. The page can be refreshed, and added to the bookmarks.
+- "Open a module" shows a list, with what each module changes, its instructions and some games to watch. A name alone in a field would not help to choose. The fields of the options follow the module.
 - A wrong value is never accepted: the terminal explains why, and the field goes back to the previous one.
 - The options apply to the next games. Only the cheats and the rules can be changed during a game.
 
@@ -180,7 +180,7 @@ The controls are in the same header as the game, with the same look. When there 
 
 ### Rendering
 - Reuses the CSS hex grid and class system from `style.css`, and the rendering helpers of `hexBoard.js` (shared visual identity, separate JS logic).
-- Four disjoint CSS class families: static position state (`is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` faction, `is-friendly` marker for the pieces that can be selected, `is-selected`), static direction arrow (`arrow-<dir>`), outcome of the last round (`outcome-*`, `toward-<dir>`, `was-<faction>`), transient event animations (`anim-*`). Applied via the shared `playAnimation` helper in `hexBoard.js` — works correctly regardless of render cadence (scrubbing, fast playback, manual step).
+- The pieces have the same classes as in the game: see "CSS classes". The shared `playAnimation` helper in `hexBoard.js` works correctly whether the rounds are shown one by one, quickly, or out of order.
 - Static state for scrubbing (jump to round), animated transitions for stepping.
 - Intent arrows mirror index.html's behavior. In global view, and for the pieces of the selected player, they reflect the NEXT round's intent (what the units are about to do). Any other piece in a per-player view has no arrow: queued enemy intents are never shown. What it has just done is told by the sign of its outcome.
 - Always shows the faction of each player — the global view shows the factions as seen by the first player, while the per-player view applies the same swap as the live game, so the selected player always sees itself as `self`.
@@ -194,15 +194,37 @@ The replay viewer is the primary tool for human review of AI training sessions. 
 
 ---
 
+## Modules
+
+A module can change how the pieces look, with its own stylesheet, which is loaded after `style.css`. The header shows its title, so that nobody confuses two versions of the game.
+
+- **What it can use**: each piece has one attribute for each property of its unit, `data-property-<name>="<value>"`, and no attribute if there is no value. The variable `--module-cue` is an image painted on the stone, under the emoticon: usually a gradient, so that it follows the size of the piece.
+- **What it must respect**: the colours of the factions, and the signs of the orders and of the events. They mean the same thing in all the modules.
+- **In the module `facing`**, the direction of a piece is a white light inside its rim, because the arrow of its next order is just outside. The two are often different: a piece that must turn looks on one side, and it wants to go to the other.
+
+---
+
+## CSS classes
+
+Four disjoint class families, never combined on a single responsibility:
+
+1. **Static position state**: `is-piece`, `is-self`/`is-first-enemy`/`is-second-enemy`/`is-neutral` (faction), `is-friendly` (piece that can be selected, used by the selection query and selection CSS), `is-selected`, `is-ghost` (unit in the fog that the player knows something about), `is-visible`, `was-visited`, `is-near` (position lit by a piece of the player).
+2. **Static direction arrow**: `arrow-<dir>` (six: a piece that holds has no arrow). Lives on the step element. Shows a piece's intended next move, only if the player knows it. The board has the class `is-two-way` when the orders of all the players are shown.
+3. **Outcome of the last round**: `outcome-moved` / `outcome-captured` / `outcome-defended` / `outcome-stopped`, always together with `toward-<dir>`, and `was-<faction>` on a piece that has just changed owner. They live on the position element, set by `setOutcome`. With `is-brief` they fade after a while, because the piece shows its next order too.
+4. **Transient event animations**: every class prefixed `anim-`, every class has a `@keyframes` rule of exactly the same name. `anim-move-<dir>` (six), `anim-bump-<dir>` (six: denied, or attacking or defending the next cell), `anim-denied`, `anim-contested`, `anim-spotted`, `anim-discovered`, `anim-converted`, `anim-selected`. Applied via `playAnimation(element, class)` which does remove → reflow → add so the animation restarts cleanly on every trigger. An `animationend` listener installed via `installAnimationEndCleanup(element)` removes any `anim-*` class on completion, so they never persist.
+
+The modules do not add classes: the properties of a unit are attributes (`data-property-<name>`, set by `setProperties`), and only the stylesheet of the module knows them.
+
+---
+
 ## Event cues
 
-All the events, with their rules, their looks, and a picture of each, are in `events.html`. These are the reasons behind them:
+All the events, with their rules, their looks, and a picture of each, are in `modules/standard/events.html`. These are the reasons behind them:
 
 - Each cue must explain something that has just happened: the purely decorative ones were rejected.
 - The units that attack or defend bump towards the next cell, because they do not move either.
 - The trail of a move is as wide as the piece. It is not a triangle, because that looks like an arrow.
-- The direction of a piece is a light inside its rim, because the arrow of its next order is just outside. The two are often different: a piece that must turn looks on one side, and it wants to go to the other.
-- A piece that turns has no other sign: it did what it could, and nobody stopped it.
+- A piece that has withdrawn its action has no sign: it did what it could, and nobody stopped it.
 - The arc of a defence is dimmer than the one of a capture, because nothing has changed on the board.
 - The ring of a former neutral unit is dark, because a light one would look like a selection.
 - The neutral units that come into sight have no cue, because there are too many and they are not a threat.

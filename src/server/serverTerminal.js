@@ -130,7 +130,7 @@ class ServerTerminal { // The command line of a server //
         return games[ 0 ];
     }
     setCheat( game, cheatText, stateText ) { // Turns a cheat on or off during a game //
-        let cheat = GameSettings.getValidText( "cheats", cheatText || "" );
+        let cheat = this.server.settings.getValidText( "cheats", cheatText || "" );
         if ( !Game.Cheat[ cheat ] || !["on","off"].includes( stateText ) ) throw new Error( "Write: cheat <id> <cheat> on|off" );
         game.controller.setCheat( cheat, stateText === "on" );
     }
@@ -139,13 +139,13 @@ class ServerTerminal { // The command line of a server //
         let settings = this.server.settings.getCopyWith( nameToText );
         this.server.settings = settings;
         for ( let key in nameToText ) {
-            let name = GameSettings.getName( key );
-            this.#print( ( GameSettings.Option[ name ].isForServer ? "From now on: " : "For the next games: " ) + name + "=" + settings.get( name ) );
+            let name = settings.getName( key );
+            this.#print( ( settings.options[ name ].isForServer ? "From now on: " : "For the next games: " ) + name + "=" + settings.get( name ) );
         }
     }
     printSettings() { // Prints all the options with their values //
-        for ( let name in GameSettings.Option ) {
-            let option = GameSettings.Option[ name ];
+        for ( let name in this.server.settings.options ) {
+            let option = this.server.settings.options[ name ];
             this.#print( ( name + "=" + this.server.settings.get( name ) ).padEnd( 36 ) + " " + option.help + ( option.choices ? ". Choose from: " + option.choices.join( ", " ) : "" ) );
         }
     }

@@ -7,6 +7,8 @@
 
 class GameSettings { // A valid set of options. It never changes: use getCopyWith() to get a different one //
     // INSTANCE PROPERTIES //
+    module;      // the GameModule of the games
+    options;     // map: name → option. Those of the server come first, then those of the module
     #texts = {}; // map: name of the option → its value, always as a text
 
     // STATIC PROPERTIES //
@@ -23,8 +25,9 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         "Number":  "Number",  /* an integer. It can be missing if the default is empty */
         "Names":   "Names"    /* any text without commas, repeated and separated by commas */
     });
-    static Option = Object.freeze({
+    static Option = Object.freeze({ /* the same for all the modules. The others are in each module */
         /* What each new game looks like */
+        "module":        { kind: "Choice",  defaultText: GameModule.DEFAULT_NAME, get choices() { return GameModule.getNames(); }, help: "Which version of the game to play: its rules, its options, and its trained model" },
         "players":       { kind: "Choices", defaultText: "Human,Aggressive,Fugitive", choices: Object.keys( Gamer.Type ), help: "Who plays. Human and External are the players that connect to the server: people and other programs" },
         "names":         { kind: "Names",   defaultText: "",        help: "Names of the players, in the same order" },
         "shape":         { kind: "Choice",  defaultText: "Hexagon", choices: Object.keys( GameSettings.MAX_PLAYERS ), help: "Shape of the map. A hexagon has room for three players, the others for two" },
@@ -33,9 +36,6 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
         "pattern":       { kind: "Choice",  defaultText: "Kaleido", choices: Object.keys( Game.Pattern ), help: "Where the neutral units are" },
         "carvings":      { kind: "Number",  defaultText: "1",       min: 1, max: 6, help: "How many times the pattern Kaleido carves some symmetric holes out of the map. The more they are, the more corridors there are" },
         "unknownHoles":  { kind: "Toggle",  defaultText: "true",    help: "The holes are unknown until somebody sees them" },
-        "majority":      { kind: "Toggle",  defaultText: String( Round.DEFAULT_TUNING.majority ),    help: "A unit is captured if its attackers are more than its defenders and the rival attackers together. If false, it is captured only if nobody defends it and nobody else attacks it" },
-        "front":         { kind: "Choice",  defaultText: String( Round.DEFAULT_TUNING.front ), choices: [ "6", "5", "3", "1" ], help: "How many of the cells around a unit are in front of it. A unit can step only into those, and it must spend a round to turn towards the others. With 6 the units have no direction" },
-        "turn":          { kind: "Number",  defaultText: String( Round.DEFAULT_TUNING.turn ), min: 1, max: 3, help: "How much a unit can turn in one round, in sixths of a circle. With 3 it can turn towards any direction at once" },
         "mirroredViews": { kind: "Toggle",  defaultText: "false",   help: "Each player has a 50% chance to see the map mirrored" },
         "seed":          { kind: "Number",  defaultText: "",        min: 0, max: 0x7FFFFFFF, help: "Start of the random numbers: the same seed always gives the same map. Empty means random" },
         "speed":         { kind: "Number",  defaultText: "",        min: 0, max: 3600000, help: "Milliseconds between two rounds, 0 means as fast as possible. Empty means that the players start on pause" },
@@ -49,22 +49,44 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
     });
 
     // CONSTRUCTOR //
-    constructor() {
-        for ( let name in GameSettings.Option ) {
-            this.#texts[ name ] = GameSettings.Option[ name ].defaultText;
+    constructor( moduleName = GameModule.DEFAULT_NAME ) { // If the module is not valid, it throws an error //
+        this.module = GameModule.get( moduleName );
+        this.options = { ...GameSettings.Option, ...this.module.options };
+        for ( let name in this.options ) {
+            this.#texts[ name ] = this.options[ name ].defaultText;
         }
+        this.#texts.module = moduleName;
     }
 
     // FUNCTIONS //
-    static getName( text ) { // Gets the exact name of an option, whatever the case of its letters is //
-        console.assert( typeof text === "string", "Invalid argument found on function", text );
-        let name = Object.keys( GameSettings.Option ).find( function( name ) { return name.toLowerCase() === String( text ).toLowerCase(); } );
+    static getValidName( text ) { // Gets a clean name for a player, without invisible characters. It may be empty //
+        return typeof text === "string" ? [ ...text.replace( /\p{C}/gu, "" ).trim() ].slice( 0, GameSettings.MAX_NAME_LENGTH ).join( "" ) : "";
+    }
+    static getDefaultName( index ) { // Gets the name of a player that does not have any, given its position in the list of the players //
+        console.assert( Number.isInteger(index), "Invalid argument found on function", index );
+        return "Player " + ( index + 1 );
+    }
+    static parse( line ) { // Reads some options written as "name=value name=value". A value can contain spaces //
+        console.assert( typeof line === "string", "Invalid argument found on function", line );
+        let nameToText = {};
+        line.trim().split( /\s+(?=\w+=)/ ).forEach( function( assignment ) {
+            let index = assignment.indexOf( "=" );
+            if ( index < 1 ) throw new Error( "Write each option as name=value" );
+            nameToText[ assignment.slice( 0, index ) ] = assignment.slice( index + 1 );
+        } );
+        return nameToText;
+    }
+
+    // METHODS //
+    getName( text ) { // Gets the exact name of an option, whatever the case of its letters is //
+        console.assert( typeof text === "string", "Invalid argument found on method", text );
+        let name = Object.keys( this.options ).find( function( name ) { return name.toLowerCase() === String( text ).toLowerCase(); } );
         if ( !name ) throw new Error( "There is no option called \"" + text + "\"" );
         return name;
     }
-    static getValidText( name, text ) { // Gets a clean value for some option. An empty text stands for the default value //
-        console.assert( name, "Null argument found on function", name );
-        let option = GameSettings.Option[ name ];
+    getValidText( name, text ) { // Gets a clean value for some option. An empty text stands for the default value //
+        console.assert( name, "Null argument found on method", name );
+        let option = this.options[ name ];
         text = String( text ).trim();
         if ( text === "" ) return option.defaultText;
 
@@ -91,27 +113,8 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
                 return text.split( "," ).map( function( item ) { return GameSettings.getValidName( item ); } ).join( "," );
         }
     }
-    static getValidName( text ) { // Gets a clean name for a player, without invisible characters. It may be empty //
-        return typeof text === "string" ? [ ...text.replace( /\p{C}/gu, "" ).trim() ].slice( 0, GameSettings.MAX_NAME_LENGTH ).join( "" ) : "";
-    }
-    static getDefaultName( index ) { // Gets the name of a player that does not have any, given its position in the list of the players //
-        console.assert( Number.isInteger(index), "Invalid argument found on function", index );
-        return "Player " + ( index + 1 );
-    }
-    static parse( line ) { // Reads some options written as "name=value name=value". A value can contain spaces //
-        console.assert( typeof line === "string", "Invalid argument found on function", line );
-        let nameToText = {};
-        line.trim().split( /\s+(?=\w+=)/ ).forEach( function( assignment ) {
-            let index = assignment.indexOf( "=" );
-            if ( index < 1 ) throw new Error( "Write each option as name=value" );
-            nameToText[ assignment.slice( 0, index ) ] = assignment.slice( index + 1 );
-        } );
-        return nameToText;
-    }
-
-    // METHODS //
     get( name ) { // Gets the value of an option, as a text //
-        console.assert( Object.hasOwn( GameSettings.Option, name ), "Unknown option", name );
+        console.assert( Object.hasOwn( this.options, name ), "Unknown option", name );
         return this.#texts[ name ];
     }
     getList( name ) { // Gets the values of an option that may have many of them //
@@ -128,12 +131,20 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
     }
     getCopyWith( nameToText, areServerOptionsAllowed = true ) { // Gets a copy of these settings with some different options, or throws an error that explains what is wrong //
         console.assert( nameToText, "Null argument found on method", this, nameToText );
-        let copy = new GameSettings();
-        Object.assign( copy.#texts, this.#texts );
+        let moduleKey = Object.keys( nameToText ).find( function( key ) { return key.toLowerCase() === "module"; } );
+        let copy = new GameSettings( moduleKey ? this.getValidText( "module", nameToText[ moduleKey ] ) : this.module.name );
+        for ( let name in this.#texts ) {
+            if ( name === "module" || !Object.hasOwn( copy.options, name ) ) continue;
+            try {
+                copy.#texts[ name ] = copy.getValidText( name, this.#texts[ name ] );
+            } catch ( e ) {
+                /* Another module may give a different meaning to the same option, which goes back to its default */
+            }
+        }
         for ( let key in nameToText ) {
-            let name = GameSettings.getName( key );
-            if ( GameSettings.Option[ name ].isForServer && !areServerOptionsAllowed ) throw new Error( name + " is about the whole server, not about a single game" );
-            copy.#texts[ name ] = GameSettings.getValidText( name, nameToText[ key ] );
+            let name = copy.getName( key );
+            if ( copy.options[ name ].isForServer && !areServerOptionsAllowed ) throw new Error( name + " is about the whole server, not about a single game" );
+            copy.#texts[ name ] = copy.getValidText( name, nameToText[ key ] );
         }
 
         // Check that the players can actually play //
@@ -146,12 +157,9 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
     getChanges() { // Gets a map from name to value, only for the options that are different from the default //
         let changes = {};
         for ( let name in this.#texts ) {
-            if ( this.#texts[ name ] !== GameSettings.Option[ name ].defaultText ) changes[ name ] = this.#texts[ name ];
+            if ( this.#texts[ name ] !== this.options[ name ].defaultText ) changes[ name ] = this.#texts[ name ];
         }
         return changes;
-    }
-    getTuning() { // Gets the options of the rules, in the same format as Round.DEFAULT_TUNING //
-        return { majority: this.isOn( "majority" ), front: this.getNumber( "front" ), turn: this.getNumber( "turn" ) };
     }
     getGameConfig() { // Gets what is needed to start a game with these options //
         let names = this.getList( "names" );
@@ -170,7 +178,8 @@ class GameSettings { // A valid set of options. It never changes: use getCopyWit
             resourcePattern: this.get( "pattern" ),
             carvings: this.getNumber( "carvings" ),
             unknownHoles: this.isOn( "unknownHoles" ),
-            tuning: this.getTuning(),
+            module: this.module,
+            tuning: this.module.getTuning( this.get.bind( this ) ),
             mirroredViews: this.isOn( "mirroredViews" ),
             seed: seed === null ? Math.floor( Math.random() * 0x7FFFFFFF ) : seed,
             speed: this.getNumber( "speed" ),

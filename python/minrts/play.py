@@ -4,7 +4,7 @@ It plays with a trained model, or randomly if there is none.
 
 Usage (from the folder python/):
     node ../server_cli.js players=Human,External          # the host lets a person play against an AI
-    python -m minrts.play --model ppo_model.pt            # the AI takes its seat
+    python -m minrts.play --model ../modules/standard/ppo_model.pt    # the AI takes its seat
 
 The option "players" of the server decides who can play: "External" is the type of this player.
 """

@@ -11,7 +11,7 @@ class Piece { // Client-side representation of a visible unit, built from RoundR
     y; // coordinate Y of the cell where this piece is
     isFriendly; // true if (and only if) this piece belongs to this player
     faction; // owner of this piece as seen by this player: a Faction value. This player's own pieces are always Faction.Self
-    direction; // where this piece looks, or null if it has no direction
+    properties; // what the unit has in this module: map from name to value. The directions are in the coordinates of this player
     currentIntentDirection; // direction of an enemy intent, sent by the server only in case of the cheat ShowIntents
     nextDirection = null;   // direction of the next step of a friendly piece, according to its standing order. Null if it will hold
 
@@ -23,7 +23,7 @@ class Piece { // Client-side representation of a visible unit, built from RoundR
         this.y = data.y;
         this.isFriendly = data.isFriendly;
         this.faction = data.faction;
-        this.direction = data.direction;
+        this.properties = data.properties;
         this.currentIntentDirection = data.currentIntentDirection;
     }
 }
@@ -697,10 +697,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
                 if ( isDiscovered ) playAnimation( cellElement, "anim-discovered" );
                 let piece = this.piecesByCell[ position.cellId ];
                 if ( !piece || unitElement.classList.contains( "is-ghost" ) ) {
-                    unitElement.removeAttribute( "data-label" );
-                    unitElement.removeAttribute( "data-unit-id" );
-                    unitElement.className = "";
-                    stepElement.className = "";
+                    clearPiece( unitElement, stepElement );
                 }
 
                 if ( this.visitedCells[ position.cellId ] && !cellElement.classList.contains("was-visited") ) {
@@ -725,7 +722,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
 
                         // The faction decides the look of the piece, while is-friendly decides if it can be selected //
                         setFactionClass( unitElement, piece.faction );
-                        setFacing( unitElement, piece.direction );
+                        setProperties( unitElement, piece.properties );
                         unitElement.classList.toggle( "is-friendly", piece.isFriendly );
                     }
 
@@ -1043,6 +1040,7 @@ function setPlayerName( name ) { // Remembers the name chosen by the player, for
 
 window.onload = function() {
     // Find the elements of the page //
+    const titleElement            = document.getElementById( "titleElement" );
     const boardElement            = document.getElementById( "boardElement" );
     const playToggleButtonElement = document.getElementById( "playToggleButtonElement" );
     const statsElement            = document.getElementById( "statsElement" );
@@ -1064,6 +1062,7 @@ window.onload = function() {
     const currentPlay = new Play( boardElement, statsElement, timeElement, recElement, playToggleButtonElement, replayButtonElement, resignButtonElement );
     play = currentPlay;
     currentPlay.showCoords = ( params.get( "showCoords" ) === "true" );
+    let instructionsURL = "modules/standard/instructions.html"; // the page "How To Play", until the server tells which module it is
 
     function showServerForm( server, gameId, notice ) { // Asks the player which server to use //
         serverElement.value = ( server && server !== LocalConnection.ADDRESS ) ? server : "";
@@ -1100,6 +1099,11 @@ window.onload = function() {
     }
 
     function startPlaying( message ) { // Lets the player use the board, as the server has decided //
+        // Take the looks of the module //
+        wearModule( message.module );
+        document.title = titleElement.textContent = message.module.title;
+        if ( /^[\w-]+\/[\w-]+\.html$/.test( message.module.instructions ) ) instructionsURL = "modules/" + message.module.instructions; /* the server cannot lead anywhere else */
+
         serverFormElement.hidden = true;
         playToggleButtonElement.disabled = false;
         newGameButtonElement.disabled = false;
@@ -1167,7 +1171,7 @@ window.onload = function() {
         window.location.href = getURLWithParameters( { gameId: null } );
     }, false );
     tipsButtonElement.addEventListener( "click", function( event ) {
-        window.open( "instructions.html", "_blank" );
+        window.open( instructionsURL, "_blank" );
     }, false );
 
     function showResignConfirmation( isConfirming ) { // Changes the button between its normal state and the request for confirmation //

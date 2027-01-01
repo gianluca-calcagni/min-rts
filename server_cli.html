@@ -8,14 +8,15 @@
         <script type="text/javascript" src="src/shared/utils.js"></script>
         <script type="text/javascript" src="src/shared/connection.js"></script>
         <script type="text/javascript" src="src/server/domain.js"></script>
-        <script type="text/javascript" src="src/server/rules.js"></script>
+        <script type="text/javascript" src="src/server/roundReview.js"></script>
+        <script type="text/javascript" src="src/server/gameModule.js"></script>
         <script type="text/javascript" src="src/server/neuralNetwork.js"></script>
-        <script type="text/javascript" src="src/server/trainedModel.js"></script>
         <script type="text/javascript" src="src/server/bots.js"></script>
         <script type="text/javascript" src="src/server/gameSettings.js"></script>
         <script type="text/javascript" src="src/server/serverSideController.js"></script>
         <script type="text/javascript" src="src/server/serverTerminal.js"></script>
         <script type="text/javascript" src="src/server/serverPage.js"></script>
+        <script type="text/javascript" src="modules/modules.js"></script>
     </head>
 
     <body class="is-body is-server">
@@ -32,8 +33,9 @@
             </table>
             <p id="noGamesElement">There are no games. They start when somebody connects, or when you prepare one.</p>
             <input id="prepareButtonElement" type="button" value="Prepare a game" title="Start a game with the options of this page. The next player will join it" />
-            <input id="rulesButtonElement" type="button" value="Change the rules" title="Choose a file with the rules, such as src/server/rules.js after editing it. All the games follow them from their next round on" />
-            <input id="rulesFileElement" type="file" accept=".js" hidden />
+            <input id="moduleButtonElement" type="button" value="Open a module" title="Choose another version of the game: its rules, its options, its instructions, and its trained model" />
+            <input id="reloadButtonElement" type="button" value="Reload the rules" title="Read the modules again, after editing them. All the games follow the new rules from their next round on" />
+            <dialog id="modulesElement" aria-label="Modules"></dialog>
 
             <!-- Shown as soon as there is something to watch -->
             <section id="recordingsElement" hidden></section>

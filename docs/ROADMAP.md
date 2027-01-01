@@ -9,7 +9,7 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 | Item | Status |
 |---|---|
 | Game improvements | Low priority, see "Future directions" |
-| Rules of the game | The majority and the direction of the units are ready, as options. The other ideas are on hold: see "Rules" |
+| Rules of the game | Each version of the game is a module: two are ready, `standard` and `facing`. The other ideas are on hold: see "Rules" |
 | Rules against stale games | On hold, see "Stale games" |
 | Training of the AI | The baseline plays well, but its units do not cooperate. The models that cooperate play worse. The next steps are agreed: see "Training" |
 
@@ -20,11 +20,11 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 | Item | Priority | Notes |
 |---|---|---|
 | One board for the game and for the replays **(PO)** | Medium | `index.html` and `replay.html` already share the stylesheet, the board and the classes of the pieces (`hexBoard.js`), but each one has its own code to decide what a piece shows, so any new cue must be added twice. See "One board for two pages". |
-| New rules in isolation **(PO)** | Medium | Try a brand new rule without touching the engine, give it a version, and adopt it only if it is worth it. See "Rules as packages". |
+| More room for the modules **(PO)** | Medium | What a module cannot contain yet. See "More room for the modules". |
 | Names of the other players | Low | Show each player the names of its rivals, and tell when one of them resigns or is replaced by a computer player. Today only the host knows. |
 | More visual cues | Low | (a) When an enemy steps into the fog and there is only one cell where it can be, show its ghost there for one round. (b) When the player is defeated, the board loses its colours. |
 | Tougher bot | Low | A new type of bot that coordinates its units: same pathfinding as the human player, attacks in pairs, defence of the threatened units. The existing bots stay as they are, so the difficulty is chosen through the option `players` of the server. |
-| Units in three dimensions **(PO)** | Very low | With the option `front` the direction of a unit matters, but a flat board does not make it intuitive for people. An isometric view, or a parallax, could show units that really rotate. |
+| Units in three dimensions **(PO)** | Very low | In the module `facing` the direction of a unit matters, but a flat board does not make it intuitive for people. An isometric view, or a parallax, could show units that really rotate. |
 | Breathing light | Very low | Make the board feel alive with a very slow and faint change in the glow of the pieces. It must be the same for all the factions, and it must never affect the size of the pieces. First, find out if the board feels too still without it. |
 | Click and drag to set a direction | Very low | An alternative to the right-click on a target cell. It would complement the box that selects the units. |
 | Optimised breadth-first search | Very low | It would find a way around the holes, by remembering the distances from each target. It is faster than the current pathfinding with many units, but slower with few: see the decisions log in ARCHITECTURE.md. A cheaper alternative is a unit that never steps straight back to the cell it comes from: with many holes, the long journeys that never arrive drop from about 8% to about 2%. |
@@ -36,24 +36,24 @@ The game, the servers, the replay viewer, the computer players, and the connecti
 - **One class that draws it**, in `hexBoard.js`: today `renderPosition()` and `renderPiece()` in `replayController.js` repeat a part of what `clientSideController.js` does. What only the game has, such as the selection and the standing orders, is added on top.
 - **One test that compares the two**: play a game, record it, and check that both pages give the same classes to each piece at each round, from the point of view of the same player. It can be written before the change, to protect it.
 
-### Rules as packages
+### More room for the modules
 
-**(PO)** Today a file like `rules.js` can replace the rules, and `lab.js` tells what it causes. It is enough if the rule only decides which intents are granted. The direction of the units needed more: a property of the units, an option of the host, a field in the messages and in the recordings, a cue on the board, and new numbers in the input of the models. So it is spread over many files, and it cannot be removed easily. Some pointers:
-- **A package declares what it needs**: its name, its version, its options with their default values, and the properties that it adds to the units, each one with its possible values, who can see it, and whether it depends on the point of view of the player (a direction must be rotated). The server, the recordings, the viewer and the input of the models handle any declared property in the same way, without knowing its meaning.
-- **One folder for each version**, such as `rules/facing/1/`, which never changes once an experiment has used it. The recordings and the trainings already write down the fingerprint of the rules: the name and the version would make it readable, and an old experiment could be repeated without any patch.
-- **The way in**: `Rule.check()`, then the laboratory, then a training, and finally the decision of the product owner. A package that is adopted moves to the standard rules, with its options off by default.
-- **A good first exercise** is to rewrite the direction as a package: if the results of [experiments/12-learning-to-flank](../experiments/12-learning-to-flank/README.md) do not change, the design works.
+**(PO)** Each version of the game is a module (see [MODULES.md](MODULES.md)). Whatever a module cannot contain must be added to the core in a general form, and only when a module needs it:
+- **Properties of the cells**, in the same way as those of the units: a footprint, a lighthouse, a place where units appear.
+- **A sight that depends on who is watched**, not only on who watches. Two units may not see each other anymore, so "Zero-knowledge with fairness" must be checked again.
+- **New actions**: a unit that holds could choose something, such as where to look.
+- **Versions side by side.** A module has a number, but only its last version is in the folder. If an experiment needs an older one, copy the folder with another name.
 
 ---
 
 ## Rules
 
-The laboratory (`lab.js`, see RULES_GUIDE.md) tells in less than a minute what a rule causes, so many of them can be tried before choosing which ones deserve a training.
+The laboratory (`lab.js`, see RULES_GUIDE.md) tells in about a minute what a rule causes, so many of them can be tried before choosing which ones deserve a training.
 
 ### Which sight
 
-How far a unit sees is now a rule like the others (see RULES_GUIDE.md). A first test, without any training, is in [experiments/5-short-sight](../experiments/5-short-sight/README.md), and three models trained with one step are in [experiments/6-one-step-sight](../experiments/6-one-step-sight/README.md). The standard sight is still two steps. What is left:
-- **No sight at all** needs a memory in the models, otherwise a unit forgets at once what it has discovered. The reward for a capture must change too, because `get_rewards` in `rollout.py` notices only the enemies that the attacker had seen.
+How far a unit sees is now a rule like the others (see RULES_GUIDE.md). A first test, without any training, is in [experiments/5-short-sight](../modules/standard/experiments/5-short-sight/README.md), and three models trained with one step are in [experiments/6-one-step-sight](../modules/standard/experiments/6-one-step-sight/README.md). The standard sight is still two steps. What is left:
+- **No sight at all** needs a memory in the models, otherwise a unit forgets at once what it has discovered.
 - **Three steps or more** need a bigger input: today the models ignore what is farther than two steps.
 
 ### Ideas for new rules
@@ -62,21 +62,36 @@ How far a unit sees is now a rule like the others (see RULES_GUIDE.md). A first 
 
 | Idea | What it is | What is known |
 |---|---|---|
-| Leaving is not always faster | Today a unit that steps away escapes from any number of attackers. Its step could count as one voice in the contest for its cell, so that one attacker stops it and two capture it. | The best candidate for cooperation: half of the attacks fail because the target steps away (see [experiments/8-majority](../experiments/8-majority/README.md)). To solve first: some contests could wait for each other, and the outcome must stay unique. |
-| Looking ahead only | With the option `front`, a unit could also see only what is in front of it. | The natural second step after the direction, for scouts and ambushes. A `Sight` receives the unit, so it knows `unit.direction`, but today it can only choose a number of steps. |
-| A cost for the denied intents **(PO)** | Whoever is denied must rest for one round. An alternative is a budget: each action has a price, and holding gives some of it back. | A defence is also an occasion to counterattack. The rule is ready, in [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md). A defence that nobody needed is free, because by the principle it does not fail. |
+| Leaving is not always faster | Today a unit that steps away escapes from any number of attackers. Its step could count as one voice in the contest for its cell, so that one attacker stops it and two capture it. | The best candidate for cooperation: half of the attacks fail because the target steps away (see [experiments/8-majority](../modules/standard/experiments/8-majority/README.md)). To solve first: some contests could wait for each other, and the outcome must stay unique. |
+| Looking ahead only | In the module `facing`, a unit could also see only what is in front of it. | The natural second step after the direction, for scouts and ambushes. A `Sight` receives the unit, so it knows where it looks, but today it can only choose a number of steps. |
+| A cost for the denied intents **(PO)** | Whoever is denied must rest for one round. An alternative is a budget: each action has a price, and holding gives some of it back. | A defence is also an occasion to counterattack. The rule is written, for the code of that time, in [experiments/7-ideas-for-rules](../modules/standard/experiments/7-ideas-for-rules/README.md). A defence that nobody needed is free, because by the principle it does not fail. |
 | Rest after a capture | Whoever has just captured must rest for one round. | Little effect on the current players in the laboratory. |
 | Lighthouse **(PO)** | Whoever is in a certain cell sees farther. | A `Sight` can already depend on the cell of the unit. The map must show where the lighthouses are. |
 | Places where new units appear **(PO)** | Something worth holding, so that it pays to expand and to raid. | The number of units is constant today, and the speed of the game depends on it. |
-| Enclosure | As in Go, a group without any free cell around it is captured. | Probably not needed. With the unanimity an enclosed group can defend itself forever, if it is well organised. With the majority it falls, if the attackers are more. See [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md). |
+| Enclosure | As in Go, a group without any free cell around it is captured. | Probably not needed. With the unanimity an enclosed group can defend itself forever, if it is well organised. With the majority it falls, if the attackers are more. See [experiments/7-ideas-for-rules](../modules/standard/experiments/7-ideas-for-rules/README.md). |
+
+### Five more ideas
+
+**No priority yet (PO).** They were proposed by the assistant, and all of them were liked. None has been tried, so the predictions are guesses.
+
+| Idea | What it is | Which question it asks | What is missing |
+|---|---|---|---|
+| Company | There are no attacks. After everybody has moved, each unit counts the voices around it: one for each adjacent unit, plus its own. If more than half belong to one rival, it joins that rival. The neutral units have no voice. | It removes a rule, and it applies "more than half" to the space instead of the orders. Nobody can capture alone, and whoever flees is still touched by its hunter: do cooperation and the end of the games come for free? The risk is that everybody huddles together. | Nothing, although the plans of the laboratory are made for the attacks. For a training, the module needs its own reward |
+| Footprints | Each cell shows in which direction the last unit left it. | The models have no memory: can the map be their memory? First they could follow the trails, then leave false ones. | Properties of the cells |
+| Stillness hides | Whoever holds is visible from the next cell only. Whoever moves is visible as today. | Do ambushes and scouts emerge, if waiting is worth something? The risk is that nobody moves. | A sight that depends on who is watched |
+| A glance is a word | In the module `facing`, a unit that holds can look anywhere. It has no effect, but everybody can see it. | Does it become a signal between friends, or a bluff? To find out, hide the glances from the players and see if they become weaker, as in [experiments/12-learning-to-flank](../modules/facing/experiments/12-learning-to-flank/README.md). | New actions |
+| The secret rule | Somebody opens a module in secret. A language model plays, knowing only what a normal player sees, and it must guess what has changed in as few rounds as possible. | The research question upside down: not which tactics come from a rule, but which rule explains what happens. It could become a small benchmark for the language models. | The module must not be named in the messages of that game. No training is needed |
 
 ### Ideas for the laboratory
 
 | Item | Priority | Notes |
 |---|---|---|
 | Maps for the sight | Medium | An ambush behind the holes, and a scout that comes back. Today no map tells if hiding or scouting pays. |
-| Tactics in the older recordings | Low | The four games of `assets/replays/` do not say what the captured units wanted to do. Replace them when a better model is ready. |
-| Scripts of the hunts | Low | Publish the scripts that measured the coordination in `experiments/`, so that anybody can repeat them. |
+| Tactics in the older recordings | Low | The four games of the module `standard` do not say what the captured units wanted to do. Replace them when a better model is ready. |
+| More questions in the exam | Low | `python -m minrts.exam` does not say yet how often a friend steps into the way out of a prey, nor which tactics occur in the games of the model against itself. |
+| What a reward really pays for | Medium | Given a module and some recorded games, show how often each reward is paid, to whom and in which situations. The mistake in the older reward would have been found at once, without any training. |
+| A short training as a first filter | Low | Two minutes of training, before deciding if a rule deserves a long one. First find out if such a short one can predict the result of the long one: the metrics of the models trained so far can tell. |
+| A command that creates a module | Low | It would write the folder, the smallest `module.js` and its line in `modules.js`. |
 | Laboratory in a page | Low | The same report in a tab of the browser, for whoever does not have Node.js. |
 | Exchange of rules | Low | The rules are programs, so nobody should run those of a stranger. If people start to share them, they must run in a closed environment, without access to the computer. |
 
@@ -88,7 +103,7 @@ How far a unit sees is now a rule like the others (see RULES_GUIDE.md). A first 
 
 **Measured** with 87 simulated games with the default settings, where a scripted player replaced the human: 39% were not over after 1000 rounds. In about 10% of the games only one player was left, but some neutral units were not captured yet. In about 30% the rivals never finished each other: all on hold, endless chases at the same speed, or units attacking each other and denied forever. The trained models have the same problem: against themselves, 70% of the games were not over after 600 rounds, because the last units always run away.
 
-**Two candidates**, among the "Ideas for new rules": the direction of the units (options `front` and `turn`), and a cost for the denied intents. With either of them the games between trained players end (see [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md)), as long as those players have never learnt the new rules. After a training with the directions, only a quarter of the games end with `front=1`, and fewer with `front=3` (see [experiments/12-learning-to-flank](../experiments/12-learning-to-flank/README.md)). The same happened with a sight of one step: see [experiments/6-one-step-sight](../experiments/6-one-step-sight/README.md). Nobody has learnt the cost for the denied intents yet.
+**Two candidates**, among the "Ideas for new rules": the direction of the units (module `facing`), and a cost for the denied intents. With either of them the games between trained players end (see [experiments/7-ideas-for-rules](../modules/standard/experiments/7-ideas-for-rules/README.md)), as long as those players have never learnt the new rules. After a training with the directions, only a quarter of the games end with `front=1`, and fewer with `front=3` (see [experiments/12-learning-to-flank](../modules/facing/experiments/12-learning-to-flank/README.md)). The same happened with a sight of one step: see [experiments/6-one-step-sight](../modules/standard/experiments/6-one-step-sight/README.md). Nobody has learnt the cost for the denied intents yet.
 
 **Another way is the cooperation**: three scripted units that close the ways out catch the same prey that escapes from thirty trained ones. If the models learn to do the same without becoming weaker (see "Next steps"), the games could end without any new rule.
 
@@ -101,13 +116,13 @@ How far a unit sees is now a rule like the others (see RULES_GUIDE.md). A first 
 
 ## Training
 
-The whole pipeline works, from the rules to the recorded games, and the first model beats both `Aggressive` and `Hunter` (see [experiments/1-baseline](../experiments/1-baseline/README.md)). All the experiments are compared with it.
+The whole pipeline works, from the rules to the recorded games, and the first model beats both `Aggressive` and `Hunter` (see [experiments/1-baseline](../modules/standard/experiments/1-baseline/README.md)). All the experiments are compared with it.
 
 ### No tactics yet
 
-**(PO)** The baseline plays well locally, but its units do not coordinate: no pincer, no flanking, no temporary cooperation, no use of the chokepoints. It is most visible when they chase a single unit. Measured on the four games of `assets/replays/`, whenever a unit without friends within two steps had some rivals that close: it was captured once every 187 rounds, although in 58% of those rounds at least two units of the same rival were close to it.
+**(PO)** The baseline plays well locally, but its units do not coordinate: no pincer, no flanking, no temporary cooperation, no use of the chokepoints. It is most visible when they chase a single unit. Measured on the four games of the module `standard`, whenever a unit without friends within two steps had some rivals that close: it was captured once every 187 rounds, although in 58% of those rounds at least two units of the same rival were close to it.
 
-What has been found out is in [experiments/](../experiments/README.md): the sight is not the obstacle, and the reward decides if the units cooperate. A rule can make a tactic emerge by itself, as the directions did with the flank. But all the three rewards that made them cooperate also made them weaker.
+What has been found out is in [EXPERIMENTS.md](EXPERIMENTS.md): the sight is not the obstacle, and the reward decides if the units cooperate. A rule can make a tactic emerge by itself, as the directions did with the flank. But all the three rewards that made them cooperate also made them weaker.
 
 Still to be verified:
 - **No memory**: a unit knows only what it sees within two steps, and the last round. Whoever goes around an enemy loses sight of it, and a chokepoint is noticed only from very close.
@@ -119,33 +134,38 @@ There are two problems, and they are equally important **(PO)**: how a model lea
 
 In this order. Any training needs the approval of the product owner.
 
-1. **Cooperate with the directions**, approved **(PO)** but for later. With `front=1` the models have learnt to attack from behind by themselves (see [experiments/12-learning-to-flank](../experiments/12-learning-to-flank/README.md)), but they still let the last units run away. The reward of experiment 9, which pays whoever was necessary, taught the units to close the ways out: the two together could end the games. The settings: `front=1`, the patch of experiment 9, 500 epochs instead of 250, because the models of experiment 12 were still improving.
+1. **Cooperate with the directions**, approved **(PO)** but for later. In the module `facing` the models have learnt to attack from behind by themselves (see [experiments/12-learning-to-flank](../modules/facing/experiments/12-learning-to-flank/README.md)), but they still let the last units run away. The reward of experiment 9, which pays whoever was necessary, taught the units to close the ways out: the two together could end the games. The settings: `module=facing reward=necessary`, and 500 epochs instead of 250, because the models of experiment 12 were still improving.
 2. **Reward the whole team.** On hold **(PO)**: the results so far are enough to confirm or reject the insights. Whoever helps a capture should earn as much as whoever attacks, and whoever does nothing useful should not.
-   - **What is known**: paying all the units nearby, or only those that were necessary for the capture, gave cooperation but a weaker player (see [experiments/9-necessary-friends](../experiments/9-necessary-friends/README.md)). Those models expand too slowly at the start, and they do not notice because they play against themselves only (see [experiments/10-shared-capture](../experiments/10-shared-capture/README.md)).
-   - **What to try**: the reward of experiment 9 with a `Hunter` among the players of the training. If it is not enough, the opinion of a network that sees the whole board during the training only: each unit is judged by how much the position of its team has improved.
-3. **Show the owners of the units to the models.** By default everybody can tell the rivals from each other, and from the neutral units, whether they are people or programs **(PO)**. An option hides the owners from everybody, people included: every unit of somebody else looks the same. The input of the models changes, so this step comes together with a new training, and the model of the players of type `Trained` must be replaced.
-4. **Train on many maps** **(PO)**, with different lengths, degrees of freedom and holes (option `carvings`), instead of the default one only. Keep some layouts out of the training, to find out whether a model has learnt a tactic or a map. The same training is the occasion to try a memory for each unit.
+   - **What is known**: paying all the units nearby, or only those that were necessary for the capture, gave cooperation but a weaker player (see [experiments/9-necessary-friends](../modules/standard/experiments/9-necessary-friends/README.md)). Those models expand too slowly at the start, and they do not notice because they play against themselves only (see [experiments/10-shared-capture](../modules/standard/experiments/10-shared-capture/README.md)).
+   - **What to try**: the reward `necessary` with a `Hunter` among the players of the training. If it is not enough, the opinion of a network that sees the whole board during the training only: each unit is judged by how much the position of its team has improved.
+3. **Pay for the ground.** Saved for later **(PO)**, and the training is still to be approved. The baseline is strong because of a mistake in its reward, which paid the units that go alone after an enemy (see [experiments/15-mistake-on-purpose](../modules/standard/experiments/15-mistake-on-purpose/README.md)). A principle should take its place.
+   - **The principle**: an attack that forces an enemy to leave has gained its ground. Whoever takes the cell that an enemy has just left earns something, and whoever has left it pays the same. The sum is always zero, so an endless chase creates nothing, and fleeing is not free anymore. It mentions no tactic.
+   - **Before the training**: write it as a module in the folder of the experiment, and count on some games of the baseline how often it is paid, to whom, and in which rounds. The mistake was paid 573 times in 24 games, 0.5 each time: it is a yardstick for choosing the amount.
+   - **The training**: 250 epochs with `majority=false`, so that it can be compared with experiments 13, 14 and 15.
+   - **It works if** the model wins at least 75% of the games against two `Hunter`, and has at least 18 units after 20 rounds against two `Passive`. These are the same thresholds as in experiment 15. Look also at how many games end.
+4. **Show the owners of the units to the models.** By default everybody can tell the rivals from each other, and from the neutral units, whether they are people or programs **(PO)**. An option hides the owners from everybody, people included: every unit of somebody else looks the same. The input of the models changes, so this step comes together with a new training, and the model of the players of type `Trained` must be replaced.
+5. **Train on many maps** **(PO)**, with different lengths, degrees of freedom and holes (option `carvings`), instead of the default one only. Keep some layouts out of the training, to find out whether a model has learnt a tactic or a map. The same training is the occasion to try a memory for each unit.
 
-**The exam** of a new model has two parts, and it must pass both: the victories against the computer players, not fewer than the baseline, and the hunt of a lone unit, which the baseline catches 0 times out of 60 and the scripted team 60 out of 60.
+**The exam** of a new model is always the same: `python -m minrts.exam` (see README.md). To take the place of the baseline, a model must win against the computer players at least as often, and catch more lone units. A scripted team catches almost all of them.
 
 **The training must not use chosen positions** (option `positions`), because the tactics should emerge and not be taught.
 
-Two trainings with the same rules can end differently: to claim that a rule lets a tactic emerge, train a few models for each version of the rules.
+Two trainings with the same rules can end differently: to claim that a rule lets a tactic emerge, train a few models for each version of the rules. How much they differ is in "How much to trust these results", in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ### Training experiments
 
-Each experiment follows the same steps: define a hypothesis, train, log the metrics, record some games, review them in `replay.html`, and document the findings in a new subfolder of `experiments/`.
+Each experiment follows the same steps: define a hypothesis, train, log the metrics, record some games, review them in `replay.html`, and document the findings: see "How to add an experiment" in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 | Experiment | Question it answers |
 |---|---|
 | Names of the tactics **(PO)** | Can the recogniser tell a pincer from an ambush? It needs some examples of each one. The laboratory can stage them: it knows when a pincer, a pin or a defence occurs, and its games can be recorded. |
 | Hidden owners **(PO)** | Can a model recognise its rivals by their behaviour, when the option that hides the owners is on (see "Next steps")? There are two questions. Which units belong together: it can be guessed even if all the players follow the same model, because friends defend each other. A first test needs no training of the players: show some rounds of a recording to a separate model, without the owners. Which rival is which: it needs rivals that behave differently. Both need a memory. |
-| Different rules | Which strategies emerge if the rules change? For example, if a defence is weaker, do the agents still stay together? Train one model for each `rules.js`, then let each of them play with the rules of the other. |
+| Different rules | Which strategies emerge if the rules change? For example, if a defence is weaker, do the agents still stay together? Train one model for each module, then let each of them play the module of the other. |
 | Map scaling | Does a policy trained on length 5 transfer to length 7 or 9? |
 | Three players | Does the agent learn coalitions or backstabbing? |
 | Topology of the holes | With four degrees of freedom, does the agent use the terrain to defend and to ambush? |
 | Observation ablation | How much does the visibility of the intents matter? |
-| Reward shaping | The current reward (see experiments/1-baseline) was chosen after a few short trainings. Does it steer the strategy? Compare it with the final result only, or with a potential-based shaping. |
+| Reward shaping | The current reward (see the README of the module `standard`) was chosen after a few short trainings. Does it steer the strategy? Compare it with the final result only, or with a potential-based shaping. |
 | Network capacity | Two hidden layers of 128 learn more than two of 64. Is 256 even better, in the same time? |
 | Curriculum learning | Is it faster to train on length 3 and then fine-tune on length 5 and 9? |
 | Population-based training | What does a league of agents learn, with different hyperparameters and rewards? |

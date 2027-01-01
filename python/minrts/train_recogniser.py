@@ -3,7 +3,7 @@ Training of a recogniser (see recogniser.py): a model of the players plays many 
 itself on different maps, then the recogniser learns to guess what comes next.
 
 Usage (from the folder python/):
-    python -m minrts.train_recogniser ppo_model.pt --output recordings/recogniser
+    python -m minrts.train_recogniser ../modules/standard/ppo_model.pt --output recordings/recogniser
 
 The folder of the results contains the recogniser and its metrics. The metrics compare the
 two networks on games never seen during the training, map by map. The unit is the nat: the

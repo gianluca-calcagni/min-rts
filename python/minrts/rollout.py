@@ -2,22 +2,16 @@
 Experience for the training: what the units knew, what they did, and how good it was.
 
 It is independent multi-agent learning with shared parameters (known as IPPO): each unit
-is an agent with its own sequence of rounds. A part of the reward belongs to its whole team,
-the rest to the units that have captured another one or that have been captured.
-The advantages are estimated with GAE (Schulman, 2015) along the sequence of each unit,
-so nothing leaks from one unit to another.
+is an agent with its own sequence of rounds. How much it earns is decided by the module: see
+"Rewards" in docs/MODULES.md. The advantages are estimated with GAE (Schulman, 2015) along
+the sequence of each unit, so nothing leaks from one unit to another.
 """
 
 from typing import Callable, NamedTuple
 
 import numpy as np
 
-from .game_batch import DEFEAT, OVER, PLAYING, STOPPED, VICTORY, BatchState, GameBatch
-
-# The rewards are about 1 or less at each round, because a network learns badly from big numbers
-TEAM_REWARD = 0.05    # for each unit gained by the team, compared with the average of its rivals
-CAPTURE_REWARD = 0.5  # for each unit that captures another one. Whoever is captured pays the same
-RESULT_REWARD = 5.0   # for whoever wins. Whoever loses pays the same
+from .game_batch import OVER, PLAYING, STOPPED, BatchState, GameBatch
 
 
 class Experience(NamedTuple):
@@ -27,34 +21,6 @@ class Experience(NamedTuple):
     log_probs: np.ndarray
     advantages: np.ndarray
     returns: np.ndarray
-
-
-def get_rewards(state: BatchState, actions: np.ndarray, next_state: BatchState, next_rows: np.ndarray) -> np.ndarray:
-    """What each unit earned by going from a state to the next one (see get_next_rows)."""
-    games, players = next_state.results.shape
-    owners = state.games * players + state.players
-    counts = np.bincount(owners, minlength=games * players).reshape(games, players)
-
-    # The team: units gained compared with the rivals, and the final result
-    gains = next_state.unit_counts.astype(float) - counts
-    if players > 1:
-        gains -= (gains.sum(axis=1, keepdims=True) - gains) / (players - 1)
-    results = (next_state.results == VICTORY).astype(float) - (next_state.results == DEFEAT)
-    rewards = (TEAM_REWARD * gains + RESULT_REWARD * results).reshape(-1)[owners]
-
-    # The unit: it was captured if it has changed owner
-    rewards[(next_rows < 0) & (next_state.outcomes[state.games] == PLAYING)] -= CAPTURE_REWARD
-
-    # It captured another one if the enemy in front of it has become a friend. All those that
-    # attacked together earn the same, but whoever was only turning towards the enemy has not
-    # attacked. It works only if a unit can see the cells next to it
-    rows = np.nonzero((next_rows >= 0) & (actions > 0))[0]
-    rows = rows[next_state.turning[next_rows[rows]] == 0]
-    cells = 7 * actions[rows]  # each cell has seven numbers: see "Observation space" in ARCHITECTURE.md
-    was_enemy = state.observations[rows, cells + 2] == 1
-    is_friend = next_state.observations[next_rows[rows], cells + 1] == 1
-    rewards[rows[was_enemy & is_friend]] += CAPTURE_REWARD
-    return rewards
 
 
 def get_next_rows(state: BatchState, next_state: BatchState) -> np.ndarray:
@@ -99,9 +65,8 @@ def collect(batch: GameBatch, act: Callable, rounds: int, gamma: float = 0.99, l
         actions, log_probs, values = act(state.observations)
         next_state = batch.step(actions)
         next_rows = get_next_rows(state, next_state)
-        rewards = get_rewards(state, actions, next_state, next_rows)
         # A game that is stopped has no end: what would have come next is worth about the same
-        rewards += gamma * values * (next_state.outcomes[state.games] == STOPPED)
+        rewards = next_state.rewards + gamma * values * (next_state.outcomes[state.games] == STOPPED)
         steps.append((state.observations, actions, log_probs, values, rewards, next_rows))
         over += int((next_state.outcomes == OVER).sum())
         stopped += int((next_state.outcomes == STOPPED).sum())

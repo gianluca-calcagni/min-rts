@@ -9,7 +9,7 @@ player than the second one, that player has a good position: it may be a tactic.
 Neither of them can play: they see everything, while the players do not.
 
 Usage (from the folder python/):
-    python -m minrts.recogniser recogniser.pt ../assets/replays/snowball.jsonl
+    python -m minrts.recogniser ../modules/standard/recogniser.pt ../modules/standard/recordings/snowball.jsonl
 """
 
 import argparse

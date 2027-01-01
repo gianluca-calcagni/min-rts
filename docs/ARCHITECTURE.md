@@ -18,6 +18,12 @@ The messages travel through a **connection** (`connection.js`). All the connecti
 - `LocalConnection`: a conversation between two tabs of the same browser, through a `BroadcastChannel`. It works on `file://` too. The client knocks at a channel known by everybody (the lobby), then the conversation continues on a channel of its own. When a tab is closed, the other end is told.
 - `RemoteConnection`: a conversation through a WebSocket, where each message is a JSON text. The browser uses its own `WebSocket`, Node.js uses `ServerWebSocket` (`webSocketServer.js`), and Python uses `Connection` (`python/minrts/connection.py`).
 
+### Core and modules
+
+**(PO)** The rules are not a part of the engine. The **core** (`src/`) knows the map, the units, the rounds, the messages, the recordings and the pages. A **module** (`modules/<name>/`) is a version of the game: rules, options, properties of the units, rewards, looks, instructions, trained model, maps, recorded games, experiments. The default game is the module `standard`, and it has no privilege except for being the default. What a module can contain is in [MODULES.md](MODULES.md).
+
+The module is one more option of the server, so whatever handles the options handles it too: the terminal, the page, the addresses, the private games, the laboratory, the training. The server is the only one that reads the modules (`GameModule`). It sends a description of the module to the players (`GameInit.module`), and it writes the same in the recordings. The pages wear it: title, stylesheets, link to the instructions.
+
 ### Life of a game
 
 1. The client asks for a seat with `JoinGame`. Without any ID, it joins a game that is waiting for a player of its type; if there is none, the server starts a new game with its current options. The host can also prepare a game in advance (command `new`).
@@ -79,11 +85,21 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `Round` | One tick of game time: collects intents, resolves conflicts, produces outcomes and conversions. Only the last completed round is kept, as `Game.lastRound` |
 | `Intent` | Server's internal representation of a unit's action for one round, plus its outcome |
 | `Step` | The next cell of an intent, and its direction |
-| `Rule` | One of the rules that resolve the conflicts: see "Rules" (Section 4). They are listed in `rules.js` |
+| `Rule` | One of the rules that resolve the conflicts: see "Rules" (Section 4). They are listed by the modules |
 | `Sight` | The rule that decides how far each unit can see. It is in the same list |
 | `Gamer` | Server-side representation of a participant (human, AI, or External) with their global state |
 
-**bots.js, neuralNetwork.js — Computer players (loaded by the server, they depend on utils.js and trainedModel.js only)**
+**roundReview.js — Judgement of a round (loaded by the server only)**
+| Class | Responsibility |
+|---|---|
+| `RoundReview` | Tells what has changed in a round: the captures, who was necessary for them, what each player has gained. The rewards of the modules are written in its terms |
+
+**gameModule.js — Modules (loaded by the server only)**
+| Class | Responsibility |
+|---|---|
+| `GameModule` | A valid module: rules, options, properties of the units, rewards, trained model. It never changes: when its file is edited, another one takes its place |
+
+**bots.js, neuralNetwork.js — Computer players (loaded by the server, they depend on utils.js only: the trained model comes from the module)**
 | Class | Responsibility |
 |---|---|
 | `Bot` | One computer player: receives its own `GameInit` and `RoundResult` messages, and answers with commands |
@@ -113,7 +129,7 @@ The list of all the files, Python included, is in "File structure" in README.md.
 **serverPage.js — Server in a tab**
 | Class | Responsibility |
 |---|---|
-| `SettingsPanel`, `GamesPanel` | Fields of the options, and table of the games. They only execute commands of the terminal |
+| `SettingsPanel`, `GamesPanel`, `ModulesPanel` | Fields of the options, table of the games, and list of the modules. They only execute commands of the terminal |
 | `TabArchive` | Keeps the recordings in memory, and downloads each of them at the end of its game |
 
 **server_cli.js, webSocketServer.js — Server in Node.js**
@@ -123,12 +139,13 @@ The list of all the files, Python included, is in "File structure" in README.md.
 | `FileRecorder` | Writes the recording of a game on disk, round after round |
 | `ServerWebSocket` | One end of a WebSocket (RFC 6455), with the same interface as the `WebSocket` of the browsers |
 
-**lab.js, teams.js, laboratory.js — Laboratory in Node.js**
+**lab.js, teams.js, laboratory.js, textReplay.js — Laboratory in Node.js**
 | Class | Responsibility |
 |---|---|
 | `Team`, `teamPlans` | A scripted player whose units share what they see, and the plans that it can follow |
 | `DesignedMap` | A map with a purpose, read from a drawing |
 | `TacticFinder` | Finds the tactics that occur in a round, from what the recording says |
+| `TextReplay` | Describes the rounds of a recording as text, and lists all its tactics |
 | `FairnessCheck` | Plays the same game twice, the second time with a change that should not matter |
 | `Laboratory` | Plays the games of the report, and describes them |
 
@@ -236,8 +253,24 @@ The server never trusts a client: it knows the player from its seat, it ignores 
     holeCells: [ string ],                // IDs of the holes known by this player (local coords): all of them, unless unknownHoles is true
     cheats: { [cheatName: string]: boolean },
     speed: number | null,                 // milliseconds between two rounds, or null if the player decides
+    module: Module,                       // the version of the game: see below
     isRecorded: boolean,                  // true if the server is recording this game, or if it has done it until the end
     initialState: RoundResult             // the initial visible state, without events. For a resumed game, it is the state of the last round
+}
+```
+
+`Module` is what whoever is not the server must know about a module. The recordings contain it too:
+
+```
+{
+    name: string,                         // name of its folder
+    version: number,
+    title: string,                        // for the page
+    styles: [ string ],                   // paths of its stylesheets, from the folder modules/
+    instructions: string | null,          // path of its instructions, from the folder modules/
+    unitProperties: {                     // what the units have in this module
+        [name: string]: { values: [ string ], isDirection: boolean | undefined }
+    }
 }
 ```
 
@@ -293,7 +326,9 @@ The server never trusts a client: it knows the player from its seat, it ignores 
                                           // Computed by a per-recipient swap, so that every client
                                           // always sees its own pieces as "self". The stylesheet
                                           // decides the colours.
-            direction: string | null,     // where the unit looks (Step.Direction value), or null if it has no direction
+            properties: {                 // what the unit has in this module. Those without a value are missing.
+                [name: string]: string    // The directions are local, like everything else
+            },
             currentIntentDirection:       // direction string (Step.Direction value) or null
                 string | null,            // only populated with the ShowIntents cheat, since the queued
                                           // intents of the human player are known by the client only
@@ -344,14 +379,14 @@ The server never trusts a client: it knows the player from its seat, it ignores 
 | `"Moved"` | Unit moved to `(toX, toY)` — intent was granted, unit changed cells |
 | `"Held"` | Unit held position — intent was granted, unit stayed |
 | `"Defended"` | Unit defended a friendly unit from an attack — intent was granted, unit stayed |
-| `"Turned"` | Unit spent the round to turn, because it was not looking where it wanted to go |
+| `"Withdrawn"` | Unit gave up its action because of a rule of the module, such as a unit that must turn before stepping. Nobody stopped it |
 | `"Captured"` | Unit converted another unit — intent was granted, unit stayed |
 | `"Converted"` | Unit was converted to a new player — shows `previousFaction`, `newFaction` and `attackerUnitId`. Its `from`, `to` and `direction` are those of the attacker |
 | `"DeniedLoop"` | Unit's intent was denied due to circular loop |
 | `"DeniedBlock"` | Unit's intent was denied due to movement/conversion block |
 | `"DeniedHole"` | Unit's intent was denied due to targeting a hole. It never happens in a game, because the step of an intent always goes to a cell that can be entered: it is only a safety check |
 
-The rules behind each type, and what the player sees, are in `events.html`.
+The rules behind each type, and what the player sees, are in `modules/standard/events.html`.
 
 Events are calculated by `GameEvent.getEventsOfRound()` in `utils.js`, starting from recorded units and intents only. The server uses it for live games and `replayController.js` uses it for replays, so both always agree. The same applies to `GameEvent.getKnownEvents()`, which decides what each player is allowed to know.
 
@@ -426,17 +461,6 @@ In both of them nobody really goes first, so nobody gains from it. The principle
 
 Only one choice does not come from the principle: a unit that can leave always escapes from its attackers, because the moves are resolved before the captures.
 
-#### The direction of the units
-
-It is optional, and by default there is none. The options `front` and `turn` give a direction to each unit:
-
-- A unit can step only into the cells **in front** of it, which are 1, 3 or 5: the one where it looks, and those on its sides. After that, it looks where it wanted to go, even if it was stopped.
-- To go anywhere else, it spends the round to turn, by `turn` sixths of a circle at most. In that round it wants no cell, so it is not a contestant: it neither attacks, nor defends, nor blocks anybody.
-- At the start a unit has no direction, and the first one is free. So nobody has an advantage from the way it was placed.
-- A captured unit keeps its direction. Everybody who sees a unit knows where it looks.
-
-It happens before everything else, and it depends on one unit at a time, so the order does not matter and the outcome is still unique.
-
 #### The exact definition
 
 **(PO)** Each wanted cell is a **contest**. Imagine its contestants acting in every possible order, first come, first served: each order gives one result. With the majority, the result of **more than half** of the orders happens. With the unanimity, the result of **all** of them. If there is none, nothing changes.
@@ -453,7 +477,7 @@ The results must be counted, not the intents: in a circle of three rivals each a
 
 In one detail the rules are stricter than the definition: a defence that nobody needed is marked as denied, although its owner wins in all the orders. Nothing changes on the board.
 
-This principle and the next one, "Zero-knowledge with fairness", are what makes the game fair: the first one decides what happens, the second one who knows it. The any-order principle is applied by `rules.js` (see "Rules", Section 4). The rules written by others can ignore it: the laboratory tells if the order of the units matters.
+This principle and the next one, "Zero-knowledge with fairness", are what makes the game fair: the first one decides what happens, the second one who knows it. The any-order principle is applied by the module `standard` (see "Rules", Section 4). The other modules can ignore it: the laboratory tells if the order of the units matters.
 
 ### Zero-knowledge with fairness
 
@@ -537,10 +561,9 @@ One JSON object per line. The file extension is `.jsonl`. Each line is independe
     "seed": 42,
     "unknownHoles": false,
     "majority": true,
-    "front": 6,
-    "turn": 3,
-    "rules": "f7a9ab2e"
+    "rules": "1751d094"
   },
+  "module": { "name": "standard", "version": 1, "title": "MIN RTS", "styles": [], "instructions": "standard/instructions.html", "unitProperties": {} },
   "players": [
     { "id": "p1", "name": "Myself", "type": "Human",      "originX": 5,  "originY": -3, "rotation": 0, "isMirrored": false },
     { "id": "p2", "name": "Enemy1", "type": "Aggressive", "originX": -2, "originY": 7,  "rotation": 2, "isMirrored": false },
@@ -581,9 +604,9 @@ All coordinates are **global** (server-side canonical). Player origins, rotation
 
 Each round includes a **complete unit snapshot** (all units, their current positions and ownership) plus the **intents with outcomes**. Complete snapshots enable random-access scrubbing in the replay viewer without sequential replay from round 0. With 40 units, each round takes about 7 KB: a game of 400 rounds is a file of less than 3 MB, which becomes 15 times smaller when compressed.
 
-A unit can have three more fields. `direction` is where it looks, and it is missing if it has no direction. `sight` is the number of steps that it sees, and it is missing if they are two. `revealedCells` is the list of the cells that it knows without seeing them, and it is missing if there are none. The older recordings have none of them, because the units had no direction and the sight was always two steps.
+A unit can have three more fields. `properties` is what it has in this module, such as `{ "facing": "east" }` in global directions, and it is missing if there is nothing. `sight` is the number of steps that it sees, and it is missing if they are two. `revealedCells` is the list of the cells that it knows without seeing them, and it is missing if there are none. The older recordings have none of them, because the units had no properties and the sight was always two steps.
 
-`rules` is the fingerprint of the rules (see Section 4). If they change during the game, the first round that follows the new ones has the field `rules` too.
+`config` contains the options of the module too, such as `majority`. `module` is described in "Message protocol". It is missing in the older recordings, which belong to the module `standard`. `rules` is the fingerprint of the module (see Section 4). If they change during the game, the first round that follows the new ones has the field `rules` too.
 
 A captured unit has the intent of its attacker, always denied, together with its own one in the field `ownIntent` (all the fields of an intent, except for `unitId`). For example, a unit that was fleeing while its way out was closed has an `ownIntent` with the `denyReason` `MovementBlock`. The players never know it: neither during the game, nor in the replay from their point of view. In the replay of the whole map, it is the arrow of a unit that is about to be captured. The older recordings do not have this field.
 
@@ -638,21 +661,21 @@ A player can read all the messages of the server through the DevTools, even if t
 
 ## 4. Rules
 
-The rules are the list `gameRules` in `rules.js`, and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants or denies some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order. The rules can be tuned without changing the file: `Round.tuning` contains the options `majority`, `front` and `turn`, chosen by the host. Only the rules `Attacks` and `Facing` use them. Their default values are in `Round.DEFAULT_TUNING`.
+The rules belong to the modules (`GameModule.rules`), and nowhere else. Each `Rule` has a name and a function that receives the `Round`: it grants, denies or withdraws some of the pending intents, and it leaves the others to the next rules. `Round.completeRound( rules )` applies them in order. The rules can be tuned without changing them: each module has its own options, chosen by the host, and `Round.tuning` contains their values.
 
 The list also contains exactly one `Sight`: a function that gets how many steps away a unit can see, from what the unit has just done. The server asks it once per round for each unit (`Unit.look()`), and everybody else receives the answer: the messages and the recordings carry the number of steps, so neither the bots, nor Python, nor the pages know the rule.
 
 They can be replaced at any time, even during a game, since a round does not remember anything about the rules of the previous one:
 
-1. `Rule.read( text )` runs the text of the file and gets its list of rules. It is the text of a program, so only the host can choose it: no message can change the rules.
-2. `Rule.check()` plays six small games with random orders, each one with different options. If anything goes wrong, or if some intent is left undecided, the new rules are refused and the previous ones stay.
-3. `GameServer.changeRules( text )` gives them to all the games, which follow them from their next round on.
+1. `GameModule.read( text )` runs the text of a file `module.js`, which defines the module again. In a page, a normal `<script>` does the same. It is the text of a program, so only the host can choose it: no message can change the rules.
+2. `GameModule.update()` creates all the modules in use again, together with those that start from them. Each one plays six small games with random orders and different options. If anything goes wrong, or if some intent is left undecided, nothing changes and the previous modules stay.
+3. `GameServer.updateModules()` gives them to all the games, which follow them from their next round on. A game never moves from one module to another: it only follows its own one, if its rules have changed.
 
-`server_cli.js` does it whenever the file changes (it looks twice per second), and it gives up after 5 seconds if the rules never end. A page can neither watch a file nor stop a script that never ends, so in the tab the host chooses the file again after each change.
+`server_cli.js` does it whenever a file changes (it looks twice per second), and it gives up after 5 seconds if the rules never end. A page can neither watch a file nor stop a script that never ends, so in the tab the host clicks on "Reload the rules" after each change.
 
-The rules should be fair, but nothing forces them to be: `Rule.check()` only looks for mistakes, while `FairnessCheck` tells if anybody has an advantage. It uses maps of the shape `Rhombus`, because a hexagon that crosses its own borders is different from its mirror image. How to write a rule is described in RULES_GUIDE.md.
+The rules should be fair, but nothing forces them to be: the check above only looks for mistakes, while `FairnessCheck` tells if anybody has an advantage. It uses maps of the shape `Rhombus`, because a hexagon that crosses its own borders is different from its mirror image. How to write a rule is described in RULES_GUIDE.md.
 
-`Rule.getFingerprint()` gives eight characters that depend on the names and on the code of the rules. The recordings and the training write them down, together with the options of the rules, to tell which rules were followed.
+`GameModule.fingerprint` is eight characters that depend on the code of the definition of the module, and of those it starts from. The recordings and the training write it down, together with the options of the rules, to tell which rules were followed.
 
 ---
 
@@ -667,11 +690,11 @@ The engine is in JavaScript, and Python contains only the learning. There are tw
 
 ### Batch of games
 
-A training needs millions of rounds, and the messages would take most of the time. With the option `training`, `server_cli.js` does not open any port: it plays many games with the program that has started it, through its standard input and output. The observations are calculated in JavaScript, next to the engine, and only bytes travel.
+A training needs millions of rounds, and the messages would take most of the time. With the option `training`, `server_cli.js` does not open any port: it plays many games with the program that has started it, through its standard input and output. The observations and the rewards are calculated in JavaScript, next to the engine, and only bytes travel.
 
 `GameBatch` (`gameBatch.js`) controls all the players of type `External`. The other players, if any, are the usual computer players. When a game ends, another one starts in its place with the next seed. `GameBatch` (`game_batch.py`) shares the games among many processes, and joins their answers.
 
-**Format.** The first line is a JSON text: `gamesNumber`, `playersNumber`, `observationSize`, `actionsNumber`, `maxRounds`, `majority`, `front`, `turn` (the options of the rules), `rules` (their fingerprint). Then, before each round, the server writes the following numbers (little-endian, without any separator), and it waits for one byte for each unit: its action.
+**Format.** The first line is a JSON text: `gamesNumber`, `playersNumber`, `observationSize`, `actionsNumber`, `maxRounds`, `reward` (its name), the options of the module such as `majority`, `module` (its description), `rules` (its fingerprint). Then, before each round, the server writes the following numbers (little-endian, without any separator), and it waits for one byte for each unit: its action.
 
 | Numbers | Type | Content |
 |---|---|---|
@@ -680,38 +703,38 @@ A training needs millions of rounds, and the messages would take most of the tim
 | N | `uint16` | Game of each unit |
 | N | `uint16` | Index of each unit in its game. It never changes, not even when the unit is captured |
 | N | `uint8` | Player of each unit |
-| N | `uint8` | 1 if the unit has spent the last round to turn |
 | games × players | `uint8` | Result of each player: 0 playing, 1 victory, 2 defeat |
 | games | `uint8` | Outcome of the last round: 0 the game goes on, 1 it was over, 2 it was stopped after `maxRounds` |
 | N × `observationSize` | `uint8` | Observation of each unit |
+| M | `float32` | Reward of each unit that has acted in the last round, in the same order as its actions. M is the number of those actions, so it is 0 the first time |
 
-The counts, the results and the outcomes are about the round that has just been played, even if a new game has already taken the place of the old one. The units and the observations are about the next round.
+The counts, the results and the outcomes are about the round that has just been played, even if a new game has already taken the place of the old one. The units and the observations are about the next round. The rewards are about the units of the round before, because some of them may have changed owner, or their game may be over.
 
 **Performance.** With three players on a map of length 9, random moves and one observation for each unit, an Apple M4 plays about 10,000 rounds per second with one process, and 23,000 with four. With two computer players out of three it plays about 2,000, because they receive real messages.
 
-**Chosen positions.** With the option `positions`, the games start from the positions written in a file, to test a model on a precise situation, such as one unit against three hunters. Each line has the same format as the first line of a recording, but only these fields matter: `type` (`"header"`), `config` (`length`, `shape`, `degreesOfFreedom`), `units` (`x`, `y`, `playerId`, and optionally `direction`, in the order of their indexes), and `holeCells`. Without the latter, the holes depend on the degrees of freedom only. The players are `p1`, `p2` and so on, in the order of the option `players`, and the neutral player is the next one. The other lines are ignored, so a recording is a valid file too. The game with the seed N starts from the position number N modulo the number of positions, counting from 0. All the positions are checked before the first game (`Game.setPosition`).
+**Chosen positions.** With the option `positions`, the games start from the positions written in a file, to test a model on a precise situation, such as one unit against three hunters. Each line has the same format as the first line of a recording, but only these fields matter: `type` (`"header"`), `config` (`length`, `shape`, `degreesOfFreedom`), `units` (`x`, `y`, `playerId`, and optionally `properties`, in the order of their indexes), and `holeCells`. Without the latter, the holes depend on the degrees of freedom only. The players are `p1`, `p2` and so on, in the order of the option `players`, and the neutral player is the next one. The other lines are ignored, so a recording is a valid file too. The game with the seed N starts from the position number N modulo the number of positions, counting from 0. All the positions are checked before the first game (`Game.setPosition`).
 
-**Reproducibility.** The same seed, options and actions always give the same games. During a training the rules never change: `train_ppo.py` follows its own copy of the file.
+**Reproducibility.** The same seed, options and actions always give the same games. During a training the rules never change: `train_ppo.py` follows its own copy of the modules.
 
 ### Policy architecture
 
 Shared per-unit policy:
 
 ```
-Input (140 or 254) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) policy head, Linear(1) value head]
+Input (140 or more) → Linear(128) → ReLU → Linear(128) → ReLU → [Linear(7) policy head, Linear(1) value head]
 ```
 
-~36K parameters, or 51K with the directions. One forward pass per unit per round. The hidden layers of older models may have another size: `ActorCritic.load()` and `NeuralNetwork` accept any. All the units of all the players share the same weights.
+~36K parameters, or 51K in the module `facing`. One forward pass per unit per round. The hidden layers of older models may have another size: `ActorCritic.load()` and `NeuralNetwork` accept any. All the units of all the players share the same weights.
 
-### Observation space (140 dimensions, or 254 with the directions)
+### Observation space (140 dimensions, plus the properties of the module)
 
-For each unit, the observation is its local 2-hop hex neighborhood (19 cells), plus the direction of its previous step, plus the directions of the units if they have one.
+For each unit, the observation is its local 2-hop hex neighborhood (19 cells), plus the direction of its previous step, plus the properties of the units if the module has any.
 
 **Per cell (7 features):** one-hot cell content (empty / friendly unit / enemy unit / hole / fog) + binary friendly-intent-toward-cell + binary enemy-intent-toward-cell. `19 × 7 = 133`. Neutral units count as enemies. The cells that the unit cannot see are fog. With a sight longer than two steps, whatever is farther is ignored.
 
 **Previous step (7 features):** one-hot over `{hold, NE, E, SE, SW, W, NW}`. `+7 = 140`. The units that have just been captured have the direction of their attacker.
 
-**Where the units look (6 features per cell):** with the option `front`, one-hot over `{NE, E, SE, SW, W, NW}` for the unit in each cell, itself included. All zeros if the unit is out of sight, or if it has never chosen a direction. `19 × 6 = 114`, `140 + 114 = 254`. They come after all the other numbers, so an older model can still play: it reads the first 140 and it ignores the others. Without the option `front`, the training does not send them.
+**Properties of the units (one feature per value and per cell):** for each property of the module, one-hot over its values for the unit in each cell, itself included. All zeros if the unit is out of sight, or if the property has no value. The directions are local. In the module `facing` there are six directions: `19 × 6 = 114`, `140 + 114 = 254`. They come after all the other numbers, so a model of the module `standard` can play any other one: it reads the first 140 and it ignores the others. The training sends exactly what the module has.
 
 **Local frame.** The order of the cells and the directions follow the point of view of the player, with its rotation and its mirror. This lets all the players share one policy: what the policy learns as "move forward" always means "toward the center of the map", regardless of the corner where the player started from. Without it, the agents of an early training only marched in a straight line.
 
@@ -728,7 +751,9 @@ A unit that tries to enter a hole holds. On the contrary, the server would look 
 
 ### Reward
 
-At each round, `rollout.py` gives to each unit a small share of what its player has gained, a personal reward for what it has captured or for being captured, and the final result. Whoever was only turning towards a captured unit earns nothing for it: the engine tells who was, so Python does not need to know the rules. The numbers, their reasons, and what they really pay for are in [experiments/1-baseline](../experiments/1-baseline/README.md).
+How much a unit earns in a round is decided by the module, with one of its rewards: see "Rewards" in [MODULES.md](MODULES.md). `GameBatch` calls it for each trained unit after each round, and it gives it a `RoundReview`. The training program receives only the numbers, so it knows neither the rules nor the reasons.
+
+`RoundReview` compares the game with the notes taken before the round. To find out if a unit was necessary for a capture, it plays the round again without that unit, on a copy of the game: the idea is known as *difference rewards* (Wolpert and Tumer).
 
 A game that is stopped after `maxRounds` has no result: the training assumes that its future was worth as much as its present, so that a model gains nothing by wasting time.
 
@@ -738,7 +763,7 @@ Independent PPO (de Witt et al., 2020): each unit is an agent of its own, and al
 
 ### Trained models
 
-The model of the players of type `Trained` (`python/ppo_model.pt`) is the one of [experiments/1-baseline](../experiments/1-baseline/README.md), and all the next ones are compared with it. The folder `experiments/` contains the results of all the trainings and of the tests, included those that failed. This document describes only how the programs work.
+Each module has its own model for the players of type `Trained` (`ppo_model.pt`, and `model.js` for the game), or it uses the one of its base. The one of `standard` comes from [experiments/1-baseline](../modules/standard/experiments/1-baseline/README.md), and all the next ones are compared with it. The results of all the trainings and of the tests, included those that failed, are in [EXPERIMENTS.md](EXPERIMENTS.md). This document describes only how the programs work.
 
 ### Recogniser
 
@@ -753,7 +778,7 @@ What matters is the difference between the two. If the first one is more optimis
 
 **Training** (`train_recogniser.py`): the model of the players plays against itself on seven kinds of maps, then the recogniser sees one state out of four. The players are shuffled and the map is rotated, so that nobody is special. Afterwards the recordings are erased.
 
-The results are in [experiments/3-recogniser](../experiments/3-recogniser/README.md).
+The results are in [experiments/3-recogniser](../modules/standard/experiments/3-recogniser/README.md).
 
 ### Seeded random numbers
 
@@ -765,7 +790,7 @@ The seed is the option `seed` of the server. The same seed and the same options 
 
 A bot of type `Trained` plays with a trained model inside the server, in the tab of the browser as well as in Node.js, without Python, PyTorch or any library:
 
-1. `export_model.py` reads a file `.pt` and writes `trainedModel.js`, with the weights of the layers that choose the action (about 190 KB). It is a script instead of a data file, because a page opened from the disk cannot load anything else.
+1. `export_model.py` reads a file `.pt` and writes the file `model.js` of a module, with the weights of the layers that choose the action (about 190 KB). It is a script instead of a data file, because a page opened from the disk cannot load anything else.
 2. `Bot.getObservation()` encodes what a unit knows, from the messages of the server.
 3. `NeuralNetwork.getOutputs()` gives a score to each action.
 4. The bot draws an action according to those scores, as during the training, with its own random generator. The same seed gives the same game.
@@ -783,6 +808,24 @@ To train with another number of layers, change `policy.py` and `_LAYERS` in `exp
 ## 6. Decisions Log
 
 Only the decisions that still hold are listed here. Those marked with **(PO)** come from the product owner.
+
+### Modules
+
+| Decision | Rationale |
+|---|---|
+| Each version of the game is a module, the default one included **(PO)** | A new rule used to touch many files: the direction of the units needed a property, two options, a field in the messages and in the recordings, a cue on the board and new numbers for the models. Now all of it is in one folder, which can be added, compared, or removed. The default game is a module too: if it can be written in this way, then the others can. Checked on 16 configurations, with and without the directions: units, orders, observations and recordings are the same as before. |
+| A module starts from another one | It writes only what is different, so a finding can be attributed to it. The laboratory compares the two by default. |
+| The module is an option of the server | It is what the host already knows how to choose, in five different ways. A separate mechanism would have needed all of them again. |
+| `index.html` and `replay.html` are not copied into each module | They only learn from the server, or from the recording, which module to show. With one copy for each module, any improvement would have to be repeated in all of them **(PO)**: the two pages must stay up to date together. |
+| The core handles the properties of the units without knowing their meaning | A module declares the possible values, and the messages, the recordings, the pieces and the observations follow. The only special case is a direction, because each player sees it rotated. |
+| The definition is a function that is called again at each change | The page and Node.js read the same file, without any import. Nothing is left of the previous version, so the rules can be edited during a game. |
+| `modules/modules.js` repeats the names of the folders | A page opened from the disk cannot look into a folder. A test checks that the list is complete. |
+| The rules and the rewards are tested in the folder of their module, the default one included | Whoever changes a rule finds its tests next to it, and `tests/tests.js` is about the core only. |
+| The older experiments are not rewritten | They follow the code of that time, and rewriting them would add risks without any new finding: see [EXPERIMENTS.md](EXPERIMENTS.md). |
+| Each experiment is in the folder of its module **(PO)** | Its question, its reward and its model make sense only with those rules. What the experiments mean together is in one document, because many findings come from comparing them. |
+| The rewards are in the modules too **(PO)** | A rule often needs its own reward, and three experiments had to be patches. The engine knows who has captured whom. Python had to guess it from the observations, and sometimes it was wrong: see "How much to trust these results" in [EXPERIMENTS.md](EXPERIMENTS.md). |
+| A module has many rewards, and the training chooses one | Two rewards can be compared with the same rules, and a module that starts from another one inherits them. |
+| A reward is a function of one unit | It is the shortest thing to write, and each unit is an agent. The check of the modules calls all of them, so a mistake is found before a training. |
 
 ### Principles of the code
 
@@ -803,8 +846,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 
 | Decision | Rationale |
 |---|---|
-| The direction of the units is an option, off by default **(PO)** | See "The direction of the units" in Section 1. The front has an odd number of cells, or all of them, so that left and right are equal. A slow turn (`turn` less than 3) breaks that symmetry when a unit goes straight back. It is allowed, because an experiment can need it, and the laboratory reports it. The commands do not change: whoever wants to go back starts to turn. The first version was a file of rules in experiments/7-ideas-for-rules: it is the same as `front=3 turn=1`. |
-| The majority is the default, and the unanimity is an option **(PO)** | See "The any-order principle" in Section 1. With the unanimity one defender stops any number of attackers, so a gate or a well-organised group can resist forever. With the majority numbers count, and an attack can need many units. Until December 2026 the unanimity was the only variant: the older recordings do not have the field `majority`, and they follow it. It is an option rather than a second file of rules, because a single number changes: how many orders are enough. |
+| The majority is the default, and the unanimity is an option **(PO)** | See "The any-order principle" in Section 1. With the unanimity one defender stops any number of attackers, so a gate or a well-organised group can resist forever. With the majority numbers count, and an attack can need many units. Until December 2026 the unanimity was the only variant: the older recordings do not have the field `majority`, and they follow it. It is an option rather than a second module, because a single number changes: how many orders are enough. |
 | The any-order principle **(PO)** | See Section 1. It is the basis of a fair game, as zero-knowledge with fairness is for what the players know. Until December 2026 the rules decided a unit while the fate of one of its attackers was still unknown, so a defence could be broken by stepping into an attacker. It was a mistake, not a tactic. |
 | All the units that capture together are granted | Until December 2026 the rules granted only the first one of the list. The unit changed side anyway, but which intent was granted depended on the order. The messages and the recordings still name a single attacker, because there is room for one: it is only a description, and it decides nothing. |
 | The neutral units are `Passive` | They are a fixed incentive that shapes the positioning. Neutral units that move randomly would add variance, without anything to learn from it. |
@@ -830,7 +872,7 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | The server sends the holes | The client cannot calculate them, because `isHole` depends on the global coordinates. |
 | Factions are swapped for each recipient | Each client sees its own units as `self`, and it cannot tell which seat the others occupy. |
 | The sight is a rule **(PO)** | It decides which tactics are possible as much as the conflicts do, so it must be as easy to change. |
-| The standard sight is still two steps | One step seemed to cure the games that never end, but not after a training: see experiments/6-one-step-sight. |
+| The standard sight is still two steps | One step seemed to cure the games that never end, but not after a training: see [experiments/6-one-step-sight](../modules/standard/experiments/6-one-step-sight/README.md). |
 | The sight is a number of steps, instead of a list of cells | A number cannot favour a direction or a place, it is easy to send and to record, and two units with the same sight see each other. It cannot describe a unit that sees only ahead. |
 | Whoever stops a unit is revealed, whatever the sight is | Otherwise a player would not know why its orders fail. With a sight of zero, it is the only thing that it knows. |
 | Discoverable holes are an option, on by default **(PO)** | `unknownHoles` applies the principles of visibility to the holes. The server sends the holes in sight at each round, and each player remembers them. The engine does not change: the same seed gives the same game between bots, with or without the option. |
@@ -889,10 +931,12 @@ Only the decisions that still hold are listed here. Those marked with **(PO)** c
 | The rules can change during a game, but not during a training **(PO)** | Watching a model that reacts to new rules is instructive. On the contrary, a model trained on rules that change halfway cannot be compared with anything: train one model for each set of rules. |
 | Each unit is an agent, and the reward belongs to its team | Independent PPO is the simplest algorithm of its kind, and a strong baseline. The former program treated the units of a player as consecutive moments of one agent, so the rewards leaked from one unit to another. |
 | All the units share one small policy | One network of about 36K parameters, for all the units and all the players. It can be trained without a GPU. With hidden layers of 64 it plays faster, but it learns less: after the same 100 seconds of training, it wins half of the games against two `Hunter`, instead of most of them. |
-| The rewards are small, compared with the rivals, and partly personal | The three versions that were compared are in experiments/1-baseline. |
+| The rewards are small, compared with the rivals, and partly personal | The three versions that were compared are in [experiments/1-baseline](../modules/standard/experiments/1-baseline/README.md). |
 | A position has the same format as the start of a recording | There is no other format to learn, and any recorded game can provide one. It is available to the training mode only, because it is meant for the exams of the models. |
 | The recogniser compares two networks | The chances of winning depend mostly on the number of units. A second network that only counts them tells how much of a forecast comes from the position. |
 | The recogniser guesses the owner of each unit, not only the winner | There are about 40 answers for each state instead of one, and they tell where something is happening. |
-| The reward of a capture belongs to its attackers only | Sharing it with all the units nearby makes them cooperate, but they win much less: see experiments/4-shared-reward. |
+| By default the reward of a capture belongs to its attackers only | Sharing it makes the units cooperate, but they win much less: see the experiments 4, 9 and 10 in [EXPERIMENTS.md](EXPERIMENTS.md). |
+| One exam for all the models | The experiments used to measure strength and habits with scripts that were never published, so nobody could repeat them. The exam is in Python, because it plays on the same fast engine as the training. |
+| A recorded game can be read as text | A language model cannot watch `replay.html`, and watching the games is what has found the most. The drawing has the same format as the designed maps, so there is nothing else to learn. |
 | The recogniser does not reward the players | Otherwise they would learn to please it rather than to win. |
 | The training is recorded in the same format as the games | It can be watched in `replay.html`. Passing the tests does not mean that the behaviour is correct. |

@@ -67,7 +67,15 @@ const T = TestHarness;
 
 // TEST HELPERS //
 
-function createTestGame( mapLength, shape, dof, numGamers, tuning ) {
+let testModulesNumber = 0; // number of the modules created by the tests
+
+function createTestModule( definition ) { // Creates a module that starts from the standard one, unless the definition says something else //
+    let name = "test-" + ( ++testModulesNumber );
+    GameModule.define( name, function() { return { base: "standard", ...definition }; } );
+    return GameModule.get( name );
+}
+
+function createTestGame( mapLength, shape, dof, numGamers, tuning, gameModule = GameModule.get() ) {
     mapLength = mapLength || 5;
     shape = shape || Map.Shape.Hexagon;
     dof = dof || Map.DegreesOfFreedom.Six;
@@ -78,7 +86,7 @@ function createTestGame( mapLength, shape, dof, numGamers, tuning ) {
         gamers.push( new Gamer( "G" + (i+1), Gamer.Type.Passive ) );
     }
     let map = new Map( mapLength, shape, dof );
-    let game = new Game( gamers, map, Game.Pattern.Empty, undefined, gameRules, 1, tuning );
+    let game = new Game( gamers, map, Game.Pattern.Empty, undefined, gameModule, 1, tuning );
     // Clear all starting units for full control
     clearAllUnits( game );
     return { game: game, gamers: gamers, map: map };
@@ -300,363 +308,6 @@ T.test( "Cell.getAdjacentCells — no duplicates", function() {
     T.assertEqual( unique.length, 6, "all 6 neighbors are distinct" );
 });
 
-// CONFLICT RESOLUTION TESTS //
-
-T.test( "Resolution — one unit moving to empty cell: granted", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    let targetCell = t.game.map.getCell( 1, 0 );
-    unitA.setTargetIntent( targetCell );
-    let intent = unitA.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intent.outcome, Intent.Outcome.Granted, "move to empty cell granted" );
-    T.assertEqual( unitA.currentCell.id, targetCell.id, "unit moved to target cell" );
-});
-
-T.test( "Resolution — hold intent when not contested: granted", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    unitA.setHoldIntent();
-    let intent = unitA.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intent.outcome, Intent.Outcome.Granted, "hold granted" );
-    T.assertEqual( unitA.currentCell.x, 0, "unit stayed at x=0" );
-    T.assertEqual( unitA.currentCell.y, 0, "unit stayed at y=0" );
-});
-
-T.test( "Resolution — two units contesting same empty cell: both denied", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let unitA = placeUnit( t.game, g[0], -1, 0 );
-    let unitB = placeUnit( t.game, g[1],  1, 0 );
-    let targetCell = t.game.map.getCell( 0, 0 );
-    unitA.setTargetIntent( targetCell );
-    unitB.setTargetIntent( targetCell );
-    let intentA = unitA.currentIntent;
-    let intentB = unitB.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentA.outcome, Intent.Outcome.Denied, "A denied" );
-    T.assertEqual( intentB.outcome, Intent.Outcome.Denied, "B denied" );
-    T.assertEqual( intentA.denyReason, Intent.DenyReason.MovementBlock, "A denied for movement block" );
-});
-
-T.test( "Resolution — circular intent loop: both denied", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    let unitB = placeUnit( t.game, g[1], 1, 0 );
-    // A targets B's cell, B targets A's cell → circular loop
-    unitA.setTargetIntent( t.game.map.getCell( 1, 0 ) );
-    unitB.setTargetIntent( t.game.map.getCell( 0, 0 ) );
-    let intentA = unitA.currentIntent;
-    let intentB = unitB.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentA.outcome, Intent.Outcome.Denied, "A denied" );
-    T.assertEqual( intentB.outcome, Intent.Outcome.Denied, "B denied" );
-    T.assertEqual( intentA.denyReason, Intent.DenyReason.CircularLoop, "A denied for circular loop" );
-    T.assertEqual( intentB.denyReason, Intent.DenyReason.CircularLoop, "B denied for circular loop" );
-});
-
-T.test( "Resolution — unit attacking enemy: conversion happens", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    let unitB = placeUnit( t.game, g[1], 1, 0 );
-    // A attacks B
-    unitA.setTargetIntent( t.game.map.getCell( 1, 0 ) );
-    // B holds
-    unitB.setHoldIntent();
-    let intentA = unitA.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentA.outcome, Intent.Outcome.Granted, "attack granted" );
-    T.assertEqual( unitB.currentPlayer.id, g[0].id, "B converted to A's player" );
-});
-
-T.test( "Resolution — unit attacking enemy also attacked by third player: both denied", function() {
-    let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 3 );
-    let g = t.gamers;
-    // Target: A (g1) at center, attackers: B (g2) and C (g3) adjacent
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    let unitB = placeUnit( t.game, g[1], 0, 1 );
-    let unitC = placeUnit( t.game, g[2], 1, 0 );
-    unitA.setHoldIntent();
-    unitB.setTargetIntent( t.game.map.getCell( 0, 0 ) ); // B attacks A
-    unitC.setTargetIntent( t.game.map.getCell( 0, 0 ) ); // C attacks A
-    let intentB = unitB.currentIntent;
-    let intentC = unitC.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentB.outcome, Intent.Outcome.Denied, "B attack denied" );
-    T.assertEqual( intentC.outcome, Intent.Outcome.Denied, "C attack denied" );
-    T.assertEqual( unitA.currentPlayer.id, g[0].id, "A not converted" );
-});
-
-T.test( "Resolution — defending a friendly unit blocks attacker", function() {
-    let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 3 );
-    let g = t.gamers;
-    // A (g1) at center, B (g2) attacks A, C (g1) defends A
-    let unitA = placeUnit( t.game, g[0],  0, 0 );
-    let unitB = placeUnit( t.game, g[1],  0, 1 );
-    let unitC = placeUnit( t.game, g[0], -1, 1 );
-    unitA.setHoldIntent();
-    unitB.setTargetIntent( t.game.map.getCell( 0, 0 ) ); // B attacks A
-    unitC.setTargetIntent( t.game.map.getCell( 0, 0 ) ); // C defends A (same player)
-    let intentB = unitB.currentIntent;
-    let intentC = unitC.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentB.outcome, Intent.Outcome.Denied, "attacker B denied" );
-    T.assertEqual( intentB.denyReason, Intent.DenyReason.ConversionBlock, "B denied by conversion block" );
-    T.assertEqual( intentC.outcome, Intent.Outcome.Granted, "defender C granted" );
-    T.assertEqual( unitA.currentPlayer.id, g[0].id, "A not converted" );
-});
-
-T.test( "The any-order principle — pushing the attackers does not change what a defence is worth", function() {
-    // Two units attack a defended one, and some friends of theirs step into none, one, or both of them. Only a majority of attackers breaks the defence //
-    [ true, false ].forEach( function( isMajorityEnough ) {
-        [ [], [ 0 ], [ 1 ], [ 0, 1 ] ].forEach( function( pushedIndexes ) {
-            let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 2, { majority: isMajorityEnough } );
-            let g = t.gamers;
-            let target = placeUnit( t.game, g[1], 0, 0 );
-            let defender = placeUnit( t.game, g[1], 1, 0 );
-            let attackers = [ placeUnit( t.game, g[0], -1, 0 ), placeUnit( t.game, g[0], 0, -1 ) ];
-            let friends = [ placeUnit( t.game, g[0], -2, 0 ), placeUnit( t.game, g[0], 0, -2 ) ];
-            [ defender, ...attackers ].forEach( function( unit ) { unit.setTargetIntent( target.currentCell ); } );
-            pushedIndexes.forEach( function( index ) { friends[ index ].setTargetIntent( attackers[ index ].currentCell ); } );
-            t.game.playNextRound();
-            let intents = t.game.lastRound.intents;
-            let name = "majority " + isMajorityEnough + ", " + pushedIndexes.length + " pushed: ";
-            T.assertEqual( target.currentPlayer.id, g[ isMajorityEnough ? 0 : 1 ].id, name + "the owner of the target" );
-            T.assertEqual( intents[ defender.id ].outcome, isMajorityEnough ? Intent.Outcome.Denied : Intent.Outcome.Granted, name + "the defence" );
-            attackers.forEach( function( attacker ) { T.assertEqual( intents[ attacker.id ].outcome, isMajorityEnough ? Intent.Outcome.Granted : Intent.Outcome.Denied, name + "the attacks" ); } );
-        } );
-    } );
-});
-
-T.test( "The any-order principle — how many attackers are enough", function() {
-    // For each case: units of the first player that attack, defenders, units of the third player that attack, then if the target is captured with and without the majority //
-    [ [ 1, 0, 0, true, true ], [ 3, 0, 0, true, true ], [ 1, 1, 0, false, false ], [ 2, 1, 0, true, false ], [ 2, 2, 0, false, false ], [ 3, 2, 0, true, false ],
-      [ 1, 0, 1, false, false ], [ 2, 0, 1, true, false ], [ 2, 1, 1, false, false ], [ 3, 1, 1, true, false ], [ 4, 1, 1, true, false ] ].forEach( function( [ attacks, defences, rivalAttacks, ...expected ] ) {
-        [ true, false ].forEach( function( isMajorityEnough, index ) {
-            let { game, gamers } = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 3, { majority: isMajorityEnough } );
-            let target = placeUnit( game, gamers[ 1 ], 0, 0 );
-            let seats = [ ...Array( attacks ).fill( 0 ), ...Array( defences ).fill( 1 ), ...Array( rivalAttacks ).fill( 2 ) ];
-            let cells = target.currentCell.getAdjacentCells();
-            seats.forEach( function( seat, position ) { placeUnit( game, gamers[ seat ], cells[ position ].x, cells[ position ].y ).setTargetIntent( target.currentCell ); } );
-            game.playNextRound();
-            T.assertEqual( target.currentPlayer === gamers[ 0 ], expected[ index ], attacks + " against " + defences + " and " + rivalAttacks + ", majority " + isMajorityEnough );
-        } );
-    } );
-});
-
-T.test( "The any-order principle — many units of the same player capture together", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    let target = placeUnit( t.game, g[1], 0, 0 );
-    let attackers = [ placeUnit( t.game, g[0], -1, 0 ), placeUnit( t.game, g[0], 0, -1 ) ];
-    attackers.forEach( function( unit ) { unit.setTargetIntent( target.currentCell ); } );
-    t.game.playNextRound();
-    T.assertEqual( target.currentPlayer.id, g[0].id, "the target is captured" );
-    attackers.forEach( function( attacker ) { T.assertEqual( t.game.lastRound.intents[ attacker.id ].outcome, Intent.Outcome.Granted, "each attack is granted" ); } );
-});
-
-T.test( "The any-order principle — crowded random rounds", function() {
-    // In each round, compare who has been captured with what the principle says, by trying literally all the orders. It does not matter how the rules get there //
-    function getOrders( list ) {
-        return list.length < 2 ? [ list ] : list.flatMap( function( first, index ) { return getOrders( list.filter( function( item, i ) { return i !== index; } ) ).map( function( others ) { return [ first, ...others ]; } ); } );
-    }
-    let numbersOfCaptures = [ true, false ].map( function( isMajorityEnough ) {
-        let mistakesNumber = 0, capturesNumber = 0;
-        for ( let seed = 1; seed <= 150; ++seed ) {
-            let gamers = [ "A", "B", "C" ].map( function( name ) { return new Gamer( name, Gamer.Type.Passive ); } );
-            let game = new Game( gamers, new Map( 4 ), Game.Pattern.Empty, seed, gameRules, 1, { majority: isMajorityEnough } );
-            Object.values( game.map.cells ).forEach( function( cell ) {
-                if ( !cell.currentUnit && game.rng.next() < 0.7 ) placeUnit( game, gamers[ Math.floor( game.rng.next()*3 ) ], cell.x, cell.y );
-            } );
-            game.playNextRound();
-            for ( let i = 0; i < 6; ++i ) {
-                let units = Object.values( game.units );
-                let previous = {};
-                units.forEach( function( unit ) {
-                    previous[ unit.id ] = { cell: unit.currentCell, player: unit.currentPlayer };
-                    let cells = unit.getSelectableCells();
-                    let occupiedCells = cells.filter( function( cell ) { return cell.currentUnit && cell.currentUnit !== unit; } );
-                    if ( occupiedCells.length > 0 && game.rng.next() < 0.5 ) cells = occupiedCells; else if ( game.rng.next() < 0.5 ) cells = [ unit.currentCell ];
-                    unit.setTargetIntent( cells[ Math.floor( game.rng.next()*cells.length ) ] );
-                } );
-                game.playNextRound();
-                let { intents, conversions } = game.lastRound;
-                for ( let unit of units ) {
-                    let { cell, player } = previous[ unit.id ];
-                    if ( unit.currentCell !== cell ) continue; // it has left in time //
-                    let contestants = units.filter( function( other ) { return other !== unit && intents[ other.id ].step.nextCell === cell && !conversions[ other.id ] && intents[ other.id ].denyReason !== Intent.DenyReason.CircularLoop; } );
-                    let results = contestants.length === 0 ? [] : getOrders( contestants ).map( function( order ) { return previous[ order[ 0 ].id ].player; } ); // first come, first served //
-                    let expectedPlayer = gamers.find( function( gamer ) {
-                        let number = results.filter( function( result ) { return result === gamer; } ).length;
-                        return isMajorityEnough ? number > results.length - number : number > 0 && number === results.length;
-                    } ) || player;
-                    if ( unit.currentPlayer !== expectedPlayer ) ++mistakesNumber;
-                    if ( unit.currentPlayer !== player ) ++capturesNumber;
-                }
-            }
-        }
-        T.assertEqual( mistakesNumber, 0, "majority " + isMajorityEnough + ": whoever holds a cell is what the orders say" );
-        return capturesNumber;
-    } );
-    T.assert( numbersOfCaptures[ 1 ] > 500, "many units were captured" );
-    T.assert( numbersOfCaptures[ 0 ] > numbersOfCaptures[ 1 ], "with the majority the captures are more" );
-});
-
-T.test( "Facing — which cells are in front, and how much a unit turns", function() {
-    // The unit looks at the first adjacent cell. For each setting: where it looks after wanting each of the six cells, and if it has gone there //
-    [ { front: 6, turn: 3, looks: null, steps: [ 1, 1, 1, 1, 1, 1 ] },
-      { front: 5, turn: 3, looks: [ 0, 1, 2, 3, 4, 5 ], steps: [ 1, 1, 1, 0, 1, 1 ] },
-      { front: 5, turn: 1, looks: [ 0, 1, 2, 1, 4, 5 ], steps: [ 1, 1, 1, 0, 1, 1 ] },
-      { front: 3, turn: 3, looks: [ 0, 1, 2, 3, 4, 5 ], steps: [ 1, 1, 0, 0, 0, 1 ] },
-      { front: 3, turn: 1, looks: [ 0, 1, 1, 1, 5, 5 ], steps: [ 1, 1, 0, 0, 0, 1 ] },
-      { front: 1, turn: 2, looks: [ 0, 1, 2, 2, 4, 5 ], steps: [ 1, 0, 0, 0, 0, 0 ] } ].forEach( function( { front, turn, looks, steps } ) {
-        steps.forEach( function( isStepping, wantedIndex ) {
-            let { game, gamers } = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 2, { front: front, turn: turn } );
-            let unit = placeUnit( game, gamers[ 0 ], 0, 0 );
-            unit.direction = looks ? orderedDirValues[ 0 ] : null;
-            let cell = unit.currentCell, wantedCell = cell.getAdjacentCells()[ wantedIndex ];
-            unit.setTargetIntent( wantedCell );
-            game.playNextRound();
-            let name = "front " + front + ", turn " + turn + ", cell " + wantedIndex + ": ";
-            T.assertEqual( unit.currentCell === wantedCell, !!isStepping, name + "it steps" );
-            T.assertEqual( unit.direction, looks ? orderedDirValues[ looks[ wantedIndex ] ] : null, name + "it looks" );
-            T.assertEqual( game.lastRound.intents[ unit.id ].denyReason, isStepping ? undefined : Intent.DenyReason.Turning, name + "the reason" );
-        } );
-    } );
-});
-
-T.test( "Facing — the first direction is free, and whoever is turning has no effect on the others", function() {
-    let { game, gamers } = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 2, { front: 3 } );
-    let target = placeUnit( game, gamers[ 1 ], 0, 0 );
-    let [ first, second, , fourth ] = target.currentCell.getAdjacentCells();
-    let attacker = placeUnit( game, gamers[ 0 ], first.x, first.y );
-    let defender = placeUnit( game, gamers[ 1 ], fourth.x, fourth.y );
-    defender.direction = orderedDirValues[ 3 ]; // it looks away //
-    [ attacker, defender ].forEach( function( unit ) { unit.setTargetIntent( target.currentCell ); } );
-    game.playNextRound();
-    T.assertEqual( target.currentPlayer.id, gamers[ 0 ].id, "a defender that must turn does not defend" );
-    T.assertEqual( attacker.direction, orderedDirValues[ 3 ], "the attacker looks at its target" );
-
-    // Two units want the same free cell, but one of them must turn //
-    let loser = placeUnit( game, gamers[ 1 ], ...second.getAdjacentCells()[ 1 ].id.split( "," ).map( Number ) );
-    loser.direction = orderedDirValues[ 1 ];
-    attacker.direction = null;
-    [ attacker, loser ].forEach( function( unit ) { unit.setTargetIntent( second ); } );
-    game.playNextRound();
-    T.assertEqual( attacker.currentCell.id, second.id, "nobody else wants the cell" );
-    T.assertEqual( loser.direction, orderedDirValues[ 4 ], "the other one has turned" );
-});
-
-T.test( "Facing — a captured unit keeps its direction, and a circle needs units that look at each other", function() {
-    let { game, gamers } = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 2, { front: 1 } );
-    let units = [ placeUnit( game, gamers[ 0 ], 0, 0 ), placeUnit( game, gamers[ 1 ], ...game.map.getCell( 0, 0 ).getAdjacentCells()[ 1 ].id.split( "," ).map( Number ) ) ];
-    units[ 0 ].direction = orderedDirValues[ 1 ];
-    units[ 1 ].direction = orderedDirValues[ 0 ];
-    units.forEach( function( unit, index ) { unit.setTargetIntent( units[ 1 - index ].currentCell ); } );
-    game.playNextRound();
-    T.assertEqual( units[ 1 ].currentPlayer.id, gamers[ 0 ].id, "attacked from a side, it could not attack back" );
-    T.assertEqual( units[ 1 ].direction, orderedDirValues[ 4 ], "but it has turned" );
-});
-
-T.test( "Facing — the players know the direction of the units in sight only", function() {
-    [ false, true ].forEach( function( isMirrored ) {
-        let controller = new ServerController( function() {} );
-        let settings = new GameSettings().getCopyWith( { players: "External,External", length: "6", front: "3", seed: "4" } );
-        controller.startGame( settings.getGameConfig() );
-        if ( isMirrored ) Object.values( controller.game.players )[ 1 ].isMirrored = true;
-        let game = controller.game, turnedNumber = 0;
-        for ( let round = 0; round < 60; ++round ) {
-            Object.values( game.units ).forEach( function( unit ) { unit.setTargetIntent( unit.getSelectableCells()[ Math.floor( game.rng.next()*unit.getSelectableCells().length ) ] ); } );
-            controller.playNextRound();
-            Object.values( game.players ).slice( 0, 2 ).forEach( function( player ) {
-                let result = controller.buildRoundResult( player.id, true );
-                result.visibleUnits.forEach( function( record ) {
-                    let unit = game.units[ record.unitId ];
-                    let coords = globalToLocal( ...unit.currentCell.getAdjacentCells()[ orderedDirValues.indexOf( unit.direction ) ].id.split( "," ).map( Number ), player, game.map.length, game.map.shape );
-                    let expected = new Map( game.map.length, getLocalShape( game.map.shape, player ) ).getCell( record.x, record.y );
-                    T.assertEqual( new Step( expected, expected.parentMap.getCell( ...coords ) ).direction, record.direction, "the direction is the one seen by the player" );
-                } );
-                turnedNumber += result.events.filter( function( event ) { return event.eventType === GameEvent.Type.Turned; } ).length;
-            } );
-        }
-        T.assert( turnedNumber > 10, "some units have turned" );
-        let records = controller.buildUnitRecords();
-        T.assertDeepEqual( records.map( function( record ) { return record.direction; } ), Object.values( game.units ).map( function( unit ) { return unit.direction; } ), "the recording has the directions" );
-
-        // A game can start from there //
-        let copy = new ServerController( function() {} );
-        copy.startGame( { ...settings.getGameConfig(), position: JSON.parse( JSON.stringify( controller.buildHeaderRecord() ) ) } );
-        T.assertDeepEqual( copy.buildUnitRecords().map( function( record ) { return record.direction; } ), records.map( function( record ) { return record.direction; } ), "and another game can start from them" );
-    } );
-});
-
-T.test( "Facing — a blind unit that turns discovers nothing", function() {
-    let gamers = [ new Gamer( "A" ), new Gamer( "B" ) ];
-    let game = new Game( gamers, new Map( 5 ), Game.Pattern.Empty, 1, getRulesWithSight( function() { return 0; } ), 1, { front: 3 } );
-    let unit = placeUnit( game, gamers[ 0 ], 0, 0 ), hidden = placeUnit( game, gamers[ 1 ], ...game.map.getCell( 0, 0 ).getAdjacentCells()[ 3 ].id.split( "," ).map( Number ) );
-    unit.direction = orderedDirValues[ 0 ];
-    unit.setTargetIntent( hidden.currentCell );
-    game.playNextRound();
-    T.assertEqual( unit.revealedCells.length, 0, "it has not touched anybody" );
-    T.assertEqual( hidden.currentPlayer.id, gamers[ 1 ].id, "nobody was captured" );
-});
-
-T.test( "Resolution — cascading movements", function() {
-    let t = createTestGame();
-    let g = t.gamers;
-    // B at (0,0), A at (1,0), empty at (2,0)
-    // A moves to (2,0), B moves to (1,0) [A's old cell]
-    let unitB = placeUnit( t.game, g[0], 0, 0 );
-    let unitA = placeUnit( t.game, g[0], 1, 0 );
-    let cellA_old = t.game.map.getCell( 1, 0 );
-    let cellA_new = t.game.map.getCell( 2, 0 );
-    unitA.setTargetIntent( cellA_new );
-    unitB.setTargetIntent( cellA_old );
-    let intentA = unitA.currentIntent;
-    let intentB = unitB.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( intentA.outcome, Intent.Outcome.Granted, "A move granted" );
-    T.assertEqual( intentB.outcome, Intent.Outcome.Granted, "B cascading move granted" );
-    T.assertEqual( unitA.currentCell.id, cellA_new.id, "A at new cell" );
-    T.assertEqual( unitB.currentCell.id, cellA_old.id, "B at A's old cell" );
-});
-
-T.test( "Resolution — movement into a hole: denied", function() {
-    // Use DoF=4 which makes (0,0), (2,0), (0,2), etc. into holes
-    let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Four );
-    let g = t.gamers;
-    let holeCell = t.game.map.getCell( 0, 0 );
-    T.assert( holeCell.isHole, "precondition: (0,0) is a hole with DoF=4" );
-    // Place unit adjacent to hole
-    let unitA = placeUnit( t.game, g[0], 1, 0 );
-    // Intent constructor routes around holes via getClosestSelectableCell,
-    // so the step.nextCell should NOT be the hole
-    unitA.setTargetIntent( holeCell );
-    let intent = unitA.currentIntent;
-    T.assert( !intent.step.nextCell.isHole,
-        "Intent routing avoids hole — step targets (" + intent.step.nextCell.x + "," + intent.step.nextCell.y + ")" );
-});
-
-T.test( "Resolution — movement into hole denied at resolution level", function() {
-    // Force-test the safety check in satisfyMoveIntents by manipulating step.nextCell directly
-    let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Four );
-    let g = t.gamers;
-    let holeCell = t.game.map.getCell( 0, 0 );
-    let unitA = placeUnit( t.game, g[0], 1, 0 );
-    unitA.setTargetIntent( t.game.map.getCell( 1, 1 ) ); // any valid target
-    let intent = unitA.currentIntent;
-    // Override step to point at hole (bypassing normal routing)
-    intent.step.nextCell = holeCell;
-    t.game.playNextRound();
-    T.assertEqual( intent.outcome, Intent.Outcome.Denied, "forced hole move denied" );
-    T.assertEqual( intent.denyReason, Intent.DenyReason.MovementHole, "denied for hole" );
-});
-
 // GAME MECHANICS TESTS //
 
 T.test( "Visibility — getVisibleCellsMap returns correct cells", function() {
@@ -752,23 +403,6 @@ T.test( "Cell.getAdjacentCells — at rhombus edge wraps correctly", function() 
         T.assertEqual( neighbor.y, canonical[1],
             "rhombus neighbor " + i + " y at (" + neighbor.x + "," + neighbor.y + ") is canonical" );
     });
-});
-
-T.test( "Resolution — 3-way circular loop denied", function() {
-    let t = createTestGame( 5, Map.Shape.Hexagon, Map.DegreesOfFreedom.Six, 3 );
-    let g = t.gamers;
-    // A→B→C→A circular chain
-    let unitA = placeUnit( t.game, g[0], 0, 0 );
-    let unitB = placeUnit( t.game, g[1], 1, 0 );
-    let unitC = placeUnit( t.game, g[2], 1, -1 );
-    unitA.setTargetIntent( t.game.map.getCell( 1,  0 ) ); // A→B
-    unitB.setTargetIntent( t.game.map.getCell( 1, -1 ) ); // B→C
-    unitC.setTargetIntent( t.game.map.getCell( 0,  0 ) ); // C→A
-    let iA = unitA.currentIntent, iB = unitB.currentIntent, iC = unitC.currentIntent;
-    t.game.playNextRound();
-    T.assertEqual( iA.outcome, Intent.Outcome.Denied, "A denied in 3-cycle" );
-    T.assertEqual( iB.outcome, Intent.Outcome.Denied, "B denied in 3-cycle" );
-    T.assertEqual( iC.outcome, Intent.Outcome.Denied, "C denied in 3-cycle" );
 });
 
 T.test( "Multiple rounds — units survive multiple rounds", function() {
@@ -1537,7 +1171,7 @@ T.test( "Kaleido — the holes can be carved many times", function() {
         let holesNumber = 0;
         for ( let seed = 0; seed < 10; ++seed ) {
             let players = [ new Gamer( "A" ), new Gamer( "B" ), new Gamer( "C" ) ];
-            let game = new Game( players, new Map( 9 ), Game.Pattern.Kaleido, seed, gameRules, carvings );
+            let game = new Game( players, new Map( 9 ), Game.Pattern.Kaleido, seed, GameModule.get(), carvings );
             let holes = getHoles( game );
             holesNumber += holes.length;
             if ( carvings === 1 ) T.assertArrayEqual( holes, getHoles( buildKaleidoGame( seed ) ), "seed " + seed + ": once by default" );
@@ -1558,7 +1192,7 @@ T.test( "Kaleido — a small map with many holes has fewer neutral units", funct
         for ( let dof in Map.DegreesOfFreedom ) {
             for ( let length = 3; length <= 5; ++length ) {
                 for ( let seed = 0; seed < 5; ++seed ) {
-                    let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ) ], new Map( length, shape, Map.DegreesOfFreedom[ dof ] ), Game.Pattern.Kaleido, seed, gameRules, 6 );
+                    let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ) ], new Map( length, shape, Map.DegreesOfFreedom[ dof ] ), Game.Pattern.Kaleido, seed, GameModule.get(), 6 );
                     T.assert( Object.values( game.units ).every( function( unit ) { return !unit.currentCell.isHole; } ), [ shape, dof, length, seed ].join() + ": all the units have a place" );
                 }
             }
@@ -1867,22 +1501,6 @@ T.test( "Play — the pieces attack the same target together, but they do not cr
     T.assertEqual( getNextDirections( false, function( direction ) { return Order.createMove( 0, 0, "T" ); } ).length, 2, "two chasing pieces attack together" );
     T.assertEqual( getNextDirections( true, function( direction ) { return Order.createMove( 0, 0, "T" ); } ).length, 1, "only one piece defends a friend" );
     T.assertEqual( getNextDirections( true, function( direction ) { return Order.createMarch( direction ); } ).length, 1, "marching pieces do not crowd a friendly piece" );
-} );
-
-T.test( "Resolution — a double attack succeeds even if one attacker is under attack", function() {
-    function playAttack( attackersNumber ) {
-        let setup = createTestGame( 5 );
-        let target = placeUnit( setup.game, setup.gamers[1], 0, 0 );
-        let attackers = [ placeUnit( setup.game, setup.gamers[0], -1, 0 ), placeUnit( setup.game, setup.gamers[0], 1, 0 ) ];
-        let defender = placeUnit( setup.game, setup.gamers[1], -2, 0 );
-        setup.game.playNextRound();
-        attackers.slice( 0, attackersNumber ).forEach( function( attacker ) { attacker.setTargetIntent( target.currentCell ); } );
-        defender.setTargetIntent( attackers[ 0 ].currentCell );
-        setup.game.playNextRound();
-        return target.currentPlayer.id === setup.gamers[ 0 ].id;
-    }
-    T.assert( !playAttack( 1 ), "a single attacker is stopped by the defender" );
-    T.assert( playAttack( 2 ), "the second attacker captures the target" );
 } );
 
 // PLAYER MEMORY TESTS (clientSideController.js) //
@@ -2268,10 +1886,21 @@ T.test( "GameSettings — valid and invalid options", function() {
     T.assertEqual( config.speed, null, "no speed by default" );
     T.assertEqual( config.mapConfig.degreesOfFreedom, MapDegreesOfFreedom.Six, "degrees of freedom" );
     T.assertEqual( settings.getCopyWith( { length: "" } ).get( "length" ), "9", "an empty value goes back to the default" );
-    [ { unknown: "1" }, { constructor: "1" }, { length: "2" }, { length: "25" }, { length: "5.5" }, { length: "abc" }, { front: "2" }, { turn: "4" }, { majority: "maybe" }, { shape: "MirroredHexagon" }, { shape: "Rhombus", players: "Human,Human,Human" }, { players: "Hunter,Hunter" }, { players: "Human,," }, { record: "maybe" }, { speed: "-1" } ].forEach( function( nameToText ) {
+    [ { unknown: "1" }, { constructor: "1" }, { length: "2" }, { length: "25" }, { length: "5.5" }, { length: "abc" }, { front: "3" }, { module: "unknown" }, { module: "facing", front: "2" }, { module: "facing", turn: "4" }, { majority: "maybe" }, { shape: "MirroredHexagon" }, { shape: "Rhombus", players: "Human,Human,Human" }, { players: "Hunter,Hunter" }, { players: "Human,," }, { record: "maybe" }, { speed: "-1" } ].forEach( function( nameToText ) {
         T.assert( getError( function() { settings.getCopyWith( nameToText ); } ), JSON.stringify( nameToText ) + " is refused" );
     } );
     T.assertEqual( settings.get( "length" ), "7", "the settings never change" );
+} );
+
+T.test( "GameSettings — the options depend on the module", function() {
+    let settings = new GameSettings().getCopyWith( { front: "3", MODULE: "Facing", length: "7", majority: "false" } );
+    T.assertDeepEqual( settings.getChanges(), { module: "facing", length: "7", majority: "false", front: "3" }, "the order of the options does not matter" );
+    T.assertDeepEqual( settings.getGameConfig().tuning, { majority: false, front: 3, turn: 3 }, "the options of the rules, with those of the base" );
+    settings = settings.getCopyWith( { length: "8" } );
+    T.assertEqual( settings.module.name, "facing", "the module stays the same" );
+    settings = settings.getCopyWith( { module: "" } );
+    T.assertDeepEqual( settings.getChanges(), { length: "8", majority: "false" }, "back to the standard module, with the options that it has too" );
+    T.assertDeepEqual( settings.getGameConfig().tuning, { majority: false }, "and nothing else" );
 } );
 
 T.test( "GameSettings — text of the options", function() {
@@ -2334,13 +1963,17 @@ T.test( "ServerTerminal — commands of the host", function() {
     terminal.execute( "clear" );
     T.assertEqual( lines.length, 0, "the screen is clear" );
     [ "help", "settings", "games", "recordings", "" ].forEach( function( line ) { terminal.execute( line ); } );
-    T.assertEqual( lines.length, ServerTerminal.HELP.length + Object.keys( GameSettings.Option ).length + 2, "the other commands print something" );
+    T.assertEqual( lines.length, ServerTerminal.HELP.length + Object.keys( server.settings.options ).length + 2, "the other commands print something" );
 } );
 
 // BOTS TESTS (bots.js) //
 
+function getLayersOfModel() { // Gets the model of the standard module //
+    return GameModule.get().getLayersOfModel();
+}
+
 function getBotCommands( type, units, holeCells ) { // Gets the commands of a new bot during its first round //
-    let bot = new Bot( type, 1, { mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: holeCells || [] } );
+    let bot = new Bot( type, 1, { module: GameModule.get().getDescription(), mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: holeCells || [] } );
     return bot.getCommands( { visibleUnits: units, visibleHoles: [], events: [] } );
 }
 
@@ -2374,7 +2007,7 @@ T.test( "Bot — Solitary flees in the opposite direction", function() {
 } );
 
 T.test( "Bot — Marching keeps its direction, turns around holes, and passes the direction on", function() {
-    let bot = new Bot( Bot.Type.Marching, 1, { mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "3,0" ] } );
+    let bot = new Bot( Bot.Type.Marching, 1, { module: GameModule.get().getDescription(), mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "3,0" ] } );
     bot.headings = { "A": 1 }; /* east */
     let commands = bot.getCommands( { visibleUnits: [ { unitId: "A", x: 1, y: 0, isFriendly: true, sight: 2, revealedCells: [] } ], visibleHoles: [], events: [] } );
     T.assertArrayEqual( [ commands[0].targetX, commands[0].targetY ], [ 2, 0 ], "it keeps going east" );
@@ -2403,14 +2036,14 @@ T.test( "NeuralNetwork — the outputs go through all the layers", function() {
 } );
 
 T.test( "Bot — Trained observes what the model has learnt to read", function() {
-    let bot = new Bot( Bot.Type.Trained, 1, { mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "1,0", "2,0", "2,-1", "1,1" ] } );
-    let unit = { unitId: "A", x: 0, y: 0, isFriendly: true, sight: 2, revealedCells: [] };
+    let bot = new Bot( Bot.Type.Trained, 1, { module: GameModule.get( "facing" ).getDescription(), mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "1,0", "2,0", "2,-1", "1,1" ] }, getLayersOfModel );
+    let unit = { unitId: "A", x: 0, y: 0, isFriendly: true, sight: 2, revealedCells: [], properties: {} };
     bot.getCommands( {
         visibleUnits: [
             unit,
-            { unitId: "friend", x: 0, y: -1, isFriendly: true, sight: 2, revealedCells: [] },
-            { unitId: "enemy", x: 0, y: 2, isFriendly: false, direction: "west" },
-            { unitId: "far", x: 0, y: 4, isFriendly: false, direction: "west" }
+            { unitId: "friend", x: 0, y: -1, isFriendly: true, sight: 2, revealedCells: [], properties: {} },
+            { unitId: "enemy", x: 0, y: 2, isFriendly: false, properties: { facing: "west" } },
+            { unitId: "far", x: 0, y: 4, isFriendly: false, properties: { facing: "west" } }
         ],
         visibleHoles: [],
         events: [
@@ -2434,9 +2067,9 @@ T.test( "Bot — Trained observes what the model has learnt to read", function()
     T.assertEqual( getCell( 8 ), "0010000", "an enemy" );
     T.assertEqual( getCell( 14 ), "1000010", "an empty cell targeted by a friendly unit" );
     T.assertEqual( observation.slice( 133, 140 ).join( "" ), "0001000", "its last step went south-east" );
-    T.assertEqual( observation.length, 140 + 6*19, "then there are the directions of the units in sight" );
+    T.assertEqual( observation.length, 140 + 6*19, "then there is the property of the units in sight" );
     T.assertEqual( observation.slice( 140 + 6*8, 140 + 6*9 ).join( "" ), "000010", "the enemy looks west" );
-    T.assertEqual( observation.slice( 140 ).filter( function( number ) { return number === 1; } ).length, 1, "nobody else has a direction" );
+    T.assertEqual( observation.slice( 140 ).filter( function( number ) { return number === 1; } ).length, 1, "nobody else has it" );
     T.assertArrayEqual( bot.network.getOutputs( observation ), bot.network.getOutputs( observation.slice( 0, layer.inputs ) ), "the network ignores what it has not learnt" );
 
     // The observation continues beyond the edges of the map //
@@ -2449,7 +2082,7 @@ T.test( "Bot — Trained observes what the model has learnt to read", function()
 } );
 
 T.test( "Bot — Trained follows the network, but never into a hole", function() {
-    let bot = new Bot( Bot.Type.Trained, 1, { mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "1,-1" ] } );
+    let bot = new Bot( Bot.Type.Trained, 1, { module: GameModule.get().getDescription(), mapConfig: { length: 6, shape: MapShape.Hexagon, diameter: 11, degreesOfFreedom: MapDegreesOfFreedom.Six }, holeCells: [ "1,-1" ] }, getLayersOfModel );
     function getCommandsOfAction( action ) { // Gets the commands of the bot when its network is sure about some action //
         bot.network = { getOutputs: function() { return [ 0, 1, 2, 3, 4, 5, 6 ].map( function( index ) { return index === action ? 1000 : 0; } ); } };
         return bot.getCommands( { visibleUnits: [ { unitId: "A", x: 0, y: 0, isFriendly: true, sight: 2, revealedCells: [] } ], visibleHoles: [], events: [] } );
@@ -2462,59 +2095,134 @@ T.test( "Bot — Trained follows the network, but never into a hole", function()
 
 // RULES AND TRAINING TESTS //
 
-T.test( "Rule — the rules are read from a text, and refused if they are not valid", function() {
-    let grantAll = "round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); }";
-    let rules = Rule.read( "const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Nobody moves', " + grantAll + " ) ];" );
-    T.assertEqual( rules.length, 2, "the rules are valid" );
-    T.assert( Rule.getFingerprint( rules ) !== Rule.getFingerprint( gameRules ), "different rules have different fingerprints" );
-    T.assertEqual( Rule.getFingerprint( gameRules ), Rule.getFingerprint( [ ...gameRules ] ), "the same rules have the same fingerprint" );
+const denyAll = new Rule( "Nobody moves", function( round ) { for ( let id in round.intents ) round.intents[ id ].deniedBy( Intent.DenyReason.MovementBlock ); } );
 
-    function isRefused( text ) {
-        let assert = console.assert;
-        console.assert = function() {}; /* the wrong rules leave a trace in the console */
-        try {
-            Rule.read( text );
-            return false;
-        } catch ( e ) {
-            return true;
-        } finally {
-            console.assert = assert;
-        }
+function getErrorOfModule( createDefinition ) { // Gets the reason why a module is not valid, or null //
+    let name = "test-" + ( ++testModulesNumber );
+    let assert = console.assert;
+    console.assert = function() {}; /* the wrong rules leave a trace in the console */
+    try {
+        GameModule.define( name, createDefinition );
+        GameModule.get( name );
+        return null;
+    } catch ( e ) {
+        return e.message;
+    } finally {
+        console.assert = assert;
     }
-    T.assert( isRefused( "const gameRules = [" ), "wrong syntax" );
-    T.assert( isRefused( "const gameRules = [];" ), "no rules" );
-    T.assert( isRefused( "const gameRules = [ function() {} ];" ), "something else" );
-    T.assert( isRefused( "const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Nothing', round => {} ) ];" ), "some intents are left undecided" );
-    T.assert( isRefused( "const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Mistake', round => round.mistake() ) ];" ), "a mistake in the code" );
+}
+
+T.test( "GameModule — a module adds something to its base, and it can also start from nothing", function() {
+    let standard = GameModule.get(), facing = GameModule.get( "facing" );
+    T.assertEqual( facing.base, standard, "the base" );
+    T.assertEqual( facing.rules.length, standard.rules.length + 1, "its rules" );
+    T.assert( standard.rules.every( function( rule ) { return facing.rules.includes( rule ); } ), "the rules of the base are the same ones, not copies" );
+    T.assertDeepEqual( Object.keys( facing.options ), [ "majority", "front", "turn" ], "its options" );
+    T.assertDeepEqual( Object.keys( standard.options ), [ "majority" ], "the base does not change" );
+    T.assertDeepEqual( [ standard.styles, facing.styles ], [ [], [ "facing/style.css" ] ], "its styles" );
+    T.assert( facing.fingerprint !== standard.fingerprint, "its fingerprint" );
+
+    let heir = createTestModule( { base: "facing" } );
+    T.assertDeepEqual( heir.styles, facing.styles, "a module without files takes them from its base" );
+    T.assertEqual( heir.instructions, facing.instructions, "the instructions too" );
+    T.assertEqual( heir.getLayersOfModel(), facing.getLayersOfModel(), "and the trained model" );
+
+    let lonely = createTestModule( { base: null, getRules: function() { return [ new Sight( "One", function() { return 1; } ), denyAll ]; } } );
+    T.assertEqual( lonely.rules.length, 2, "a module that starts from nothing" );
+    T.assertEqual( lonely.instructions, null, "it has no instructions" );
+    T.assert( getError( function() { lonely.getLayersOfModel(); } ), "it has no model" );
+} );
+
+T.test( "GameModule — a wrong module is refused", function() {
+    let sight = new Sight( "Two", function() { return 2; } );
+    function getErrorOfRules( rules ) { return getErrorOfModule( function() { return { getRules: function() { return rules; } }; } ); }
+    T.assertEqual( getErrorOfRules( [ sight, denyAll ] ), null, "valid" );
+    T.assert( getErrorOfRules( [] ), "no rules" );
+    T.assert( getErrorOfRules( [ function() {} ] ), "something else" );
+    T.assert( getErrorOfRules( [ denyAll ] ), "no sight" );
+    T.assert( getErrorOfRules( [ sight, new Sight( "One", function() { return 1; } ), denyAll ] ), "two sights" );
+    T.assert( getErrorOfRules( [ new Sight( "Half", function() { return 0.5; } ), denyAll ] ), "half a step" );
+    T.assert( getErrorOfRules( [ sight, new Rule( "Nothing", function() {} ) ] ).includes( "undecided" ), "some intents are left undecided" );
+    T.assert( getErrorOfRules( [ sight, new Rule( "Mistake", function( round ) { round.mistake(); } ) ] ), "a mistake in the code" );
+    T.assert( getErrorOfModule( function() { return { base: "unknown" }; } ).includes( "unknown" ), "there is no such base" );
+    T.assert( getErrorOfModule( function() {
+        return { base: "standard", unitProperties: { mood: { values: [ "good" ] } }, getRules: function( baseRules ) {
+            return [ new Rule( "Mood", function( round ) { for ( let id in round.intents ) round.intents[ id ].unit.properties.mood = "bad"; } ), ...baseRules ];
+        } };
+    } ).includes( "cannot be bad" ), "a property with a wrong value" );
+    T.assert( getErrorOfModule( function() { // it goes wrong only with an option that is not the default //
+        return { base: "standard", options: { strict: { kind: "Toggle", defaultText: "false" } }, getRules: function( baseRules ) {
+            return baseRules.map( function( rule ) { return rule.name !== "Holds" ? rule : new Rule( "Holds", function( round ) { if ( !round.tuning.strict ) rule.resolve( round ); } ); } );
+        } };
+    } ).includes( "undecided" ), "all the options are tried" );
+    T.assert( getError( function() { GameModule.define( "../secret", function() { return {}; } ); } ), "the name is also a folder" );
+} );
+
+T.test( "GameModule — it can be read from the text of a file", function() {
+    GameModule.read( "GameModule.define( 'test-text', function() { return { base: 'standard', getRules: function( baseRules ) { return [ new Rule( 'Nothing more', function() {} ), ...baseRules ]; } }; } );" );
+    T.assertEqual( GameModule.get( "test-text" ).rules[ 0 ].name, "Nothing more", "it is valid" );
+    T.assert( getError( function() { GameModule.read( "GameModule.define( 'test-text', " ); } ), "wrong syntax" );
+} );
+
+T.test( "GameModule — the pages know all the modules", function() {
+    T.assertDeepEqual( moduleNames.filter( function( name ) { return !GameModule.getNames().includes( name ); } ), [], "tests.html loads them too" );
+    moduleNames.forEach( function( name ) {
+        let gameModule = GameModule.get( name );
+        T.assert( gameModule.title && gameModule.description && gameModule.instructions && gameModule.getLayersOfModel(), name + " has everything that a person needs" );
+    } );
 } );
 
 T.test( "GameServer — the rules change while a game is in progress, and the recording says so", function() {
-    let server = createTestServer( "record=true players=Human,Passive pattern=Empty" );
+    let areRulesStrict = false;
+    function define( comment ) { /* the text of the function is different each time, as after editing a file */
+        GameModule.define( "test-edited", new Function( "denyAll", "return function() { /* " + comment + " */ return { base: 'standard', getRules: function( baseRules ) { return " + ( areRulesStrict ? "[ baseRules.find( function( rule ) { return !rule.resolve; } ), denyAll ]" : "baseRules" ) + "; } }; };" )( denyAll ) );
+    }
+    define( "first" );
     let archive = createFakeArchive();
-    server = new GameServer( server.settings, function() {}, archive );
+    let server = new GameServer( createTestServer( "module=test-edited record=true players=Human,Passive pattern=Empty" ).settings, function() {}, archive );
     let client = join( server );
+    let otherGame = server.startGame( server.settings.getCopyWith( { module: "standard" } ) );
+    let firstFingerprint = server.settings.module.fingerprint;
     let unit = client.messages[ 0 ].initialState.visibleUnits.find( function( unit ) { return unit.isFriendly; } );
     let march = [ new Command( unit.unitId, "March", null, null, 1, 0 ) ];
+    function getEventType() { return client.getLast().events.find( function( event ) { return event.unitId === unit.unitId; } ).eventType; }
     client.submit( march );
-    T.assertEqual( client.getLast().events.find( function( event ) { return event.unitId === unit.unitId; } ).eventType, GameEvent.Type.Moved, "the unit moves" );
+    T.assertEqual( getEventType(), GameEvent.Type.Moved, "the unit moves" );
 
-    server.changeRules( "const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];" );
+    areRulesStrict = true;
+    define( "second" );
+    server.updateModules();
     client.submit( march );
-    T.assertEqual( client.getLast().events.find( function( event ) { return event.unitId === unit.unitId; } ).eventType, GameEvent.Type.DeniedBlock, "the unit does not move anymore" );
-    client.submit( march );
+    T.assertEqual( getEventType(), GameEvent.Type.DeniedBlock, "the unit does not move anymore" );
+    T.assertEqual( server.settings.module.rules.length, 2, "the next games will have the new rules" );
+    T.assertEqual( otherGame.controller.game.module, GameModule.get(), "the games of the other modules stay as they are" );
 
-    let gameId = client.messages[ 0 ].gameId;
-    archive.read( gameId, function( text ) {
+    GameModule.define( "test-edited", function() { throw new Error( "a mistake" ); } );
+    T.assert( getError( function() { server.updateModules(); } ), "a mistake is refused" );
+    client.submit( march );
+    T.assertEqual( getEventType(), GameEvent.Type.DeniedBlock, "and nothing changes" );
+    archive.read( client.messages[ 0 ].gameId, function( text ) {
         let records = text.split( "\n" ).map( JSON.parse );
-        T.assertEqual( records[ 0 ].config.rules, Rule.getFingerprint( gameRules ), "the recording starts with the rules of the game" );
-        T.assertEqual( records.slice( 1 ).map( function( record ) { return record.rules || "same"; } ).join(), [ "same", Rule.getFingerprint( server.rules ), "same" ].join(), "the round when they changed is recorded" );
+        T.assertEqual( records[ 0 ].module.name, "test-edited", "the recording mentions the module" );
+        T.assertEqual( records[ 0 ].config.rules, firstFingerprint, "and its rules" );
+        T.assertEqual( records.slice( 1 ).map( function( record ) { return record.rules || "same"; } ).join(), [ "same", server.settings.module.fingerprint, "same" ].join(), "the round when they changed is recorded" );
     } );
-    T.assertEqual( join( server ).messages[ 0 ].type, "GameInit", "the next games start" );
-    T.assert( Object.values( server.games ).every( function( game ) { return game.controller.game.rules === server.rules; } ), "all the games have the new rules" );
+
+    define( "third" ); // leave everything in order for the next tests //
+    server.updateModules();
 } );
 
-function getRulesWithSight( getSteps ) { // Gets the rules of the game with another sight //
-    return [ new Sight( "Test", getSteps ), ...gameRules.filter( function( rule ) { return rule instanceof Rule; } ) ];
+const tiredModule = createTestModule( { // The units have a property that is not a direction //
+    unitProperties: { tired: { values: [ "no", "yes" ] } },
+    getRules: function( baseRules ) {
+        return [ new Rule( "Tiredness", function( round ) {
+            for ( let id in round.intents ) round.intents[ id ].unit.properties.tired = round.intents[ id ].action === Intent.Action.Hold ? "no" : "yes";
+        } ), ...baseRules ];
+    }
+} );
+
+function getModuleWithSight( getSteps, base = "standard" ) { // Gets a module with another sight //
+    return createTestModule( { base: base, getRules: function( baseRules ) { return [ new Sight( "Test", getSteps ), ...baseRules.filter( function( rule ) { return rule instanceof Rule; } ) ]; } } );
 }
 function getStepsOfWatcher( unit, intent ) { // Whoever holds sees far, whoever moves sees less, and whoever was stopped or has just been captured sees nothing //
     if ( !intent || intent.outcome === Intent.Outcome.Denied ) return 0;
@@ -2523,19 +2231,20 @@ function getStepsOfWatcher( unit, intent ) { // Whoever holds sees far, whoever 
 
 T.test( "GameBatch — the observations are the same as those of a trained player", function() {
     [ "shape=Hexagon", "shape=Hexagon carvings=3", "shape=Hexagon unknownHoles=false dof=Four", "shape=Hexagon mirroredViews=true dof=Three", "shape=Rhombus mirroredViews=true dof=Five length=4", "shape=Square length=3",
-      "shape=Hexagon front=3 turn=1 mirroredViews=true", "shape=Rhombus front=1 mirroredViews=true dof=Five length=4" ].forEach( function( line ) {
+      "module=facing shape=Hexagon front=3 turn=1 mirroredViews=true", "module=facing shape=Rhombus front=1 mirroredViews=true dof=Five length=4", "module=" + tiredModule.name + " shape=Hexagon mirroredViews=true" ].forEach( function( line ) {
         let playersNumber = line.includes( "Hexagon" ) ? 3 : 2;
         let settings = new GameSettings().getCopyWith( { length: "5", ...GameSettings.parse( line ), players: Array( playersNumber ).fill( "External" ).join() } );
-        let differencesNumber = 0, observationsNumber = 0, directionsNumber = 0;
-        let rulesOfGames = [ gameRules, gameRules, getRulesWithSight( function() { return 0; } ), getRulesWithSight( getStepsOfWatcher ) ];
+        let observationSize = new GameBatch( settings, 1, 1, createFakeArchive() ).observationSize;
+        let differencesNumber = 0, observationsNumber = 0, propertiesNumber = 0;
+        let modulesOfGames = [ settings.module, settings.module, getModuleWithSight( function() { return 0; }, settings.module.name ), getModuleWithSight( getStepsOfWatcher, settings.module.name ) ];
         for ( let seed = 1; seed <= 4; ++seed ) {
             let controller = new ServerController( function() {} );
-            controller.startGame( { ...settings.getGameConfig(), seed: seed, rules: rulesOfGames[ seed - 1 ] } );
+            controller.startGame( { ...settings.getGameConfig(), seed: seed, module: modulesOfGames[ seed - 1 ] } );
             let rng = new SeededRandom( seed );
             let players = controller.remotePlayerIds.map( function( playerId, index ) {
                 return new BatchPlayer( controller.game.players[ playerId ], index, controller.areAllHolesKnown( playerId ) );
             } );
-            let bots = players.map( function( player ) { return new Bot( Bot.Type.Trained, 1, controller.buildGameInit( player.gamer.id ) ); } );
+            let bots = players.map( function( player ) { return new Bot( Bot.Type.Trained, 1, controller.buildGameInit( player.gamer.id ), getLayersOfModel ); } );
             for ( let i = 0; i < 25 && !controller.isOver(); ++i ) {
                 players.forEach( function( player, index ) {
                     if ( !player.isPlaying() ) return;
@@ -2543,10 +2252,10 @@ T.test( "GameBatch — the observations are the same as those of a trained playe
                     let friendlyTargets = player.getFriendlyTargets( controller.game.lastRound );
                     bots[ index ].getCommands( result );
                     result.visibleUnits.filter( function( unit ) { return unit.isFriendly; } ).forEach( function( unit ) {
-                        let observation = new Uint8Array( GameBatch.OBSERVATION_SIZE + GameBatch.DIRECTIONS_SIZE );
-                        player.observe( controller.game.units[ unit.unitId ], controller.game.lastRound, friendlyTargets, observation, 0, true );
+                        let observation = new Uint8Array( observationSize );
+                        player.observe( controller.game.units[ unit.unitId ], controller.game.lastRound, friendlyTargets, observation, 0 );
                         ++observationsNumber;
-                        directionsNumber += observation.subarray( GameBatch.OBSERVATION_SIZE ).reduce( function( sum, number ) { return sum + number; }, 0 );
+                        propertiesNumber += observation.subarray( GameBatch.OBSERVATION_SIZE ).reduce( function( sum, number ) { return sum + number; }, 0 );
                         if ( observation.join() !== bots[ index ].getObservation( unit ).join() ) ++differencesNumber;
                     } );
                     for ( let unitId in player.gamer.units ) {
@@ -2559,7 +2268,7 @@ T.test( "GameBatch — the observations are the same as those of a trained playe
         }
         T.assert( observationsNumber > 100, line + ": there is something to compare" );
         T.assertEqual( differencesNumber, 0, line + ": no difference out of " + observationsNumber );
-        T.assertEqual( directionsNumber > 0, line.includes( "front" ), line + ": the directions are known only if the units have one" );
+        T.assertEqual( propertiesNumber > 0, line.includes( "module" ), line + ": the properties are known only if the units have some" );
     } );
 } );
 
@@ -2581,7 +2290,7 @@ T.test( "GameBatch — the actions go where a trained player would go", function
 
 T.test( "GameBatch — games that start from a chosen position", function() {
     function createBatch( positions, line = "players=External,External" ) {
-        return new GameBatch( new GameSettings().getCopyWith( { seed: "0", ...GameSettings.parse( line ) } ), 3, 50, gameRules, createFakeArchive(), positions );
+        return new GameBatch( new GameSettings().getCopyWith( { seed: "0", ...GameSettings.parse( line ) } ), 3, 50, createFakeArchive(), positions );
     }
     function createPosition( units, holeCells ) {
         return { type: "header", config: { length: 4, shape: "Hexagon", degreesOfFreedom: "hexagonal" }, holeCells: holeCells, units: units.map( function( unit ) { return { x: unit[ 0 ], y: unit[ 1 ], playerId: unit[ 2 ] }; } ) };
@@ -2602,11 +2311,11 @@ T.test( "GameBatch — games that start from a chosen position", function() {
 
     // A unit that must turn before it can attack //
     let position = createPosition( [ [ 0, 0, "p1" ], [ 1, 0, "p2" ] ], [] );
-    position.units[ 0 ].direction = Step.Direction.West;
-    batch = createBatch( [ position ], "players=External,External front=3" );
-    T.assertEqual( batch.getState().observations.length, 6*batch.observationSize, "the observations contain the directions too" );
+    position.units[ 0 ].properties = { facing: Step.Direction.West };
+    batch = createBatch( [ position ], "players=External,External module=facing front=3" );
+    T.assertEqual( batch.getState().observations.length, 6*( GameBatch.OBSERVATION_SIZE + 6*19 ), "the observations contain the properties too" );
     batch.play( new Uint8Array( [ 2, 0, 2, 0, 2, 0 ] ) );
-    T.assertEqual( batch.getState().areTurning.join(), "1,0,1,0,1,0", "the first unit has spent the round to turn" );
+    T.assertEqual( batch.getState().outcomes.join(), "0,0,0", "the first unit has spent the round to turn" );
     batch.play( new Uint8Array( [ 2, 0, 2, 0, 2, 0 ] ) );
     T.assertEqual( batch.getState().outcomes.join(), "1,1,1", "then it captures the enemy" );
 
@@ -2621,6 +2330,64 @@ T.test( "GameBatch — games that start from a chosen position", function() {
     T.assert( getError( function() { createBatch( [ createPosition( [ [ 9, 0, "p1" ] ], [] ) ] ); } ).includes( "no cell" ), "a unit out of the map" );
     T.assert( getError( function() { createBatch( [ createPosition( [ [ 0, 0, "p7" ] ], [] ) ] ); } ).includes( "no player" ), "a unit of nobody" );
     T.assert( getError( function() { createBatch( [ { ...positions[ 0 ], players: [ {} ] } ] ); } ).includes( "number of players" ), "another number of players" );
+    T.assert( getError( function() { createBatch( [ position ] ); } ).includes( "no property" ), "a property that belongs to another module" );
+    position.units[ 0 ].properties = { facing: "up" };
+    T.assert( getError( function() { createBatch( [ position ], "players=External,External module=facing" ); } ).includes( "cannot be up" ), "a property with a wrong value" );
+} );
+
+// Plays one round of a game where the units have some orders, a list of [ unit, x, y ], and gets its review //
+function reviewRound( game, orders ) {
+    let review = new RoundReview( game );
+    orders.forEach( function( [ unit, x, y ] ) { unit.setTargetIntent( game.map.getCell( x, y ) ); } );
+    review.start();
+    game.playNextRound();
+    review.complete();
+    return review;
+}
+function getRewards( review, name, units ) { // Gets what some units have earned, rounded //
+    return units.map( function( unit ) { return Math.round( 1000*GameModule.get().getReward( name, unit, review ) )/1000; } );
+}
+
+T.test( "RoundReview — who has captured whom, and what each player has gained", function() {
+    let { game, gamers } = createTestGame( 5, null, null, 3 );
+    let attacker = placeUnit( game, gamers[ 0 ], 0, 0 ), target = placeUnit( game, gamers[ 1 ], 1, 0 );
+    placeUnit( game, gamers[ 1 ], 0, 3 );
+    placeUnit( game, gamers[ 2 ], -3, 0 );
+    let neutral = placeUnit( game, Object.values( game.players )[ 3 ], 0, 1 );
+    let review = reviewRound( game, [ [ attacker, 1, 0 ] ] );
+    T.assertDeepEqual( review.captures.map( function( capture ) { return [ capture.unit.id, capture.cell.id, capture.winner.id, capture.loser.id, capture.attackers.length ]; } ), [ [ target.id, "1,0", gamers[ 0 ].id, gamers[ 1 ].id, 1 ] ], "one capture" );
+    T.assertEqual( review.getOwner( target ).id, gamers[ 1 ].id, "the owner is the one of before" );
+    T.assertDeepEqual( gamers.map( function( gamer ) { return review.getGain( gamer ); } ), [ 1.5, -1.5, 0 ], "what each player has gained, compared with the average of its rivals" );
+    T.assertDeepEqual( gamers.map( function( gamer ) { return review.getResult( gamer ); } ), [ 0, 0, 0 ], "nobody has won" );
+    T.assertDeepEqual( getRewards( review, "attackers", [ attacker, target ] ), [ 0.575, -0.575 ], "what they have earned" );
+
+    review = reviewRound( game, [ [ attacker, 0, 1 ] ] );
+    T.assertEqual( review.captures[ 0 ].unit.id, neutral.id, "a neutral unit" );
+    T.assertEqual( review.captures[ 0 ].loser, null, "it belonged to nobody" );
+} );
+
+T.test( "Rewards — a module can change them, and the training chooses one", function() {
+    function createBatch( gameModule, rewardName ) {
+        return new GameBatch( new GameSettings().getCopyWith( { module: gameModule.name, players: "External,External", length: "4", seed: "1", pattern: "Empty" } ), 1, 5, createFakeArchive(), [], rewardName );
+    }
+    let patient = createTestModule( { rewards: { "patience": function( unit, review ) { return review.round.intents[ unit.id ].action === Intent.Action.Hold ? 1 : 0; } }, defaultReward: "patience" } );
+    let commands = new Uint8Array( [ 0, 1 ] ); // the first unit holds, the second one goes away
+    T.assertDeepEqual( Object.keys( patient.rewards ), [ "attackers", "necessary", "patience" ], "it keeps the rewards of its base" );
+    let batch = createBatch( patient );
+    T.assertEqual( batch.getState().rewards.length, 0, "nobody has done anything yet" );
+    batch.play( commands );
+    T.assertDeepEqual( Array.from( batch.getState().rewards ), [ 1, 0 ], "its own reward" );
+    T.assertEqual( batch.getDescription().reward, "patience", "the training knows which one" );
+    batch = createBatch( patient, "attackers" );
+    batch.play( commands );
+    T.assertDeepEqual( Array.from( batch.getState().rewards ), [ 0, 0 ], "the chosen one" );
+
+    // Mistakes //
+    T.assert( getError( function() { createBatch( patient, "unknown" ); } ).includes( "unknown" ), "there is no such reward" );
+    let lonely = createTestModule( { base: null, getRules: function() { return [ new Sight( "One", function() { return 1; } ), denyAll ]; } } );
+    T.assert( getError( function() { createBatch( lonely ); } ).includes( "no reward" ), "a module without rewards can be played, but not trained" );
+    T.assert( getErrorOfModule( function() { return { base: "standard", rewards: { "nothing": function() {} } }; } ).includes( "nothing" ), "a reward that is not a number" );
+    T.assert( getErrorOfModule( function() { return { base: "standard", defaultReward: "unknown" }; } ).includes( "default" ), "a default that does not exist" );
 } );
 
 T.test( "GameBatch — a recording is a valid position", function() {
@@ -2639,7 +2406,7 @@ T.test( "GameBatch — a recording is a valid position", function() {
 T.test( "GameBatch — many games at once, each one replaced when it ends", function() {
     let archive = createFakeArchive();
     function createBatch( line, maxRounds ) {
-        return new GameBatch( new GameSettings().getCopyWith( { length: "4", seed: "5", ...GameSettings.parse( line ) } ), 3, maxRounds, gameRules, archive );
+        return new GameBatch( new GameSettings().getCopyWith( { length: "4", seed: "5", ...GameSettings.parse( line ) } ), 3, maxRounds, archive );
     }
     let batch = createBatch( "players=External,External", 4 );
     let state = batch.getState();
@@ -2940,8 +2707,8 @@ T.test( "Recording — states and factions of a recorded game", function() {
 } );
 
 T.test( "ReplayViewer — it shows exactly what the player could see", function() {
-    let rulesOfGames = [ gameRules, gameRules, gameRules, gameRules, getRulesWithSight( function() { return 0; } ), getRulesWithSight( getStepsOfWatcher ) ];
-    [ "shape=Hexagon mirroredViews=true front=3", "shape=Hexagon dof=Four", "shape=Rhombus dof=Three front=1 turn=1", "shape=Square dof=Five", "shape=Hexagon carvings=2 front=5", "shape=Hexagon carvings=3" ].forEach( function( line, index ) {
+    let getSteps = [ null, null, null, null, function() { return 0; }, getStepsOfWatcher ];
+    [ "module=facing shape=Hexagon mirroredViews=true front=3", "shape=Hexagon dof=Four", "module=facing shape=Rhombus dof=Three front=1 turn=1", "module=" + tiredModule.name + " shape=Square dof=Five", "module=facing shape=Hexagon carvings=2 front=5", "shape=Hexagon carvings=3" ].forEach( function( line, index ) {
         // Play and record a game //
         let recorder = createFakeRecorder();
         let results = [];
@@ -2949,7 +2716,8 @@ T.test( "ReplayViewer — it shows exactly what the player could see", function(
             if ( message.type === "GameInit" ) results.push( message.initialState );
             if ( message.type === "RoundResult" ) results.push( message );
         }, recorder );
-        ctrl.startGame( { ...new GameSettings().getCopyWith( { players: "Hunter,Human", length: "6", seed: String( index ), ...GameSettings.parse( line ) } ).getGameConfig(), rules: rulesOfGames[ index ] } );
+        let settings = new GameSettings().getCopyWith( { players: "Hunter,Human", length: "6", seed: String( index ), ...GameSettings.parse( line ) } );
+        ctrl.startGame( { ...settings.getGameConfig(), module: getSteps[ index ] ? getModuleWithSight( getSteps[ index ], settings.module.name ) : settings.module } );
         for ( let i = 0; i < 15 && !ctrl.isOver(); ++i ) {
             let commands = results[ results.length - 1 ].visibleUnits.map( function( unit ) { return { unitId: unit.unitId, commandType: "March", directionX: 1, directionY: i % 2 - 1 }; } );
             ctrl.handleSubmitCommands( { playerId: "p2", commands: commands } );
@@ -2969,9 +2737,9 @@ T.test( "ReplayViewer — it shows exactly what the player could see", function(
             T.assertEqual( getText( Object.keys( viewer.getLocalCells( sight.holes ) ) ), getText( result.visibleHoles ), line + ": visible holes" );
             T.assertEqual( getText( Object.keys( viewer.getLocalCells( memory.cells ) ) ), getText( result.visitedCells ), line + ": visited cells" );
             T.assertEqual(
-                getText( Object.keys( pieces ).map( function( cellId ) { return pieces[ cellId ].unitId + cellId + pieces[ cellId ].faction + pieces[ cellId ].direction; } ) ),
-                getText( result.visibleUnits.map( function( unit ) { return unit.unitId + [unit.x,unit.y] + unit.faction + unit.direction; } ) ),
-                line + ": visible units, with their directions"
+                getText( Object.keys( pieces ).map( function( cellId ) { return pieces[ cellId ].unitId + cellId + pieces[ cellId ].faction + JSON.stringify( pieces[ cellId ].properties ); } ) ),
+                getText( result.visibleUnits.map( function( unit ) { return unit.unitId + [unit.x,unit.y] + unit.faction + JSON.stringify( unit.properties ); } ) ),
+                line + ": visible units, with their properties"
             );
 
             // The live game does not highlight any enemy at the start //
@@ -2990,14 +2758,14 @@ T.test( "Sight — the rules decide how far each unit can see", function() {
     let countCells = function() { return Object.keys( t.gamers[ 0 ].getVisibleCellsMap() ).length; };
     t.game.playNextRound();
     T.assertEqual( countCells(), 19, "two steps by default" );
-    t.game.setRules( getRulesWithSight( getStepsOfWatcher ) );
+    t.game.setModule( getModuleWithSight( getStepsOfWatcher ) );
     t.game.playNextRound();
     T.assertEqual( countCells(), 37, "three steps after holding" );
     watcher.setTargetIntent( t.game.map.getCell( 1, 0 ) );
     t.game.playNextRound();
     T.assertEqual( countCells(), 7, "one step after moving" );
     t.game.map.getCell( 2, 0 ).isHole = true;
-    t.game.setRules( getRulesWithSight( function() { return 0; } ) );
+    t.game.setModule( getModuleWithSight( function() { return 0; } ) );
     t.game.playNextRound();
     T.assertEqual( countCells(), 1, "no sight" );
     T.assertDeepEqual( Object.keys( t.gamers[ 0 ].getVisibleHolesMap() ), [ "2,0" ], "a hole next to a unit is always known" );
@@ -3007,7 +2775,7 @@ T.test( "Sight — the rules decide how far each unit can see", function() {
 T.test( "Sight — without any sight, a unit knows only who has stopped it", function() {
     function getRevealedCells( units ) { // Each unit is a list: index of the player, cell, target. It gets what the first unit knows //
         let t = createTestGame( 6, null, null, 3 );
-        t.game.setRules( getRulesWithSight( function() { return 0; } ) );
+        t.game.setModule( getModuleWithSight( function() { return 0; } ) );
         let placedUnits = units.map( function( unit ) { return placeUnit( t.game, t.gamers[ unit[ 0 ] ], ...unit[ 1 ] ); } );
         t.game.playNextRound();
         T.assertDeepEqual( placedUnits[ 0 ].revealedCells, [], "nothing is known at the start" );
@@ -3028,7 +2796,7 @@ T.test( "Sight — with two steps, whoever stops a unit is always in sight", fun
     // This is why the fairness adds nothing to the usual sight //
     let deniedNumber = 0, hiddenNumber = 0;
     for ( let seed = 1; seed <= 6; ++seed ) {
-        let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ), new Gamer( "C" ) ], new Map( 5 ), Game.Pattern.Kaleido, seed, gameRules, 3 );
+        let game = new Game( [ new Gamer( "A" ), new Gamer( "B" ), new Gamer( "C" ) ], new Map( 5 ), Game.Pattern.Kaleido, seed, GameModule.get(), 3 );
         game.playNextRound();
         for ( let i = 0; i < 40; ++i ) {
             for ( let unitId in game.units ) {
@@ -3049,21 +2817,6 @@ T.test( "Sight — with two steps, whoever stops a unit is always in sight", fun
     T.assertEqual( hiddenNumber, 0, "nobody was hidden, out of " + deniedNumber );
 } );
 
-T.test( "Sight — the rules must contain one, and it must be a number of steps", function() {
-    function getError( sights ) {
-        try {
-            Rule.read( "const gameRules = [ " + sights + " new Rule( 'Deny', function( round ) { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];" );
-        } catch ( e ) { return e.message; }
-        return null;
-    }
-    T.assertEqual( getError( "new Sight( 'One', function() { return 1; } )," ), null, "valid" );
-    T.assert( getError( "" ), "no sight" );
-    T.assert( getError( "new Sight( 'One', function() { return 1; } ), new Sight( 'Two', function() { return 2; } )," ), "two sights" );
-    T.assert( getError( "new Sight( 'Half', function() { return 0.5; } )," ), "half a step" );
-    let fingerprints = [ 1, 2 ].map( function( steps ) { return Rule.getFingerprint( [ new Sight( "Test", new Function( "return " + steps ) ) ] ); } );
-    T.assert( fingerprints[ 0 ] !== fingerprints[ 1 ], "the fingerprint depends on the sight" );
-} );
-
 // LABORATORY TESTS (src/lab) //
 
 const drawingDescription = "question: Is this a test?\nplans of A: Surround, Rush\nplans of B: Flee\nrounds: 30\n\n";
@@ -3071,7 +2824,7 @@ const drawingDescription = "question: Is this a test?\nplans of A: Surround, Rus
 function findTacticsOfRound( rows, orders ) { // Plays one round on a drawing, given a map from cell ID to the target of its unit. It gets the names of the tactics //
     let controller = new ServerController( function() {} );
     controller.startGame( { players: [ { name: "A", type: Gamer.Type.External }, { name: "B", type: Gamer.Type.External } ], seed: 1, position: new DesignedMap( "test", drawingDescription + rows.join( "\n" ) ).position } );
-    let finder = new TacticFinder( controller.buildHeaderRecord() );
+    let finder = new TacticFinder( controller.buildHeaderRecord(), controller.game.module );
     let cells = controller.game.map.cells;
     for ( let cellId in orders ) cells[ cellId ].currentUnit.setTargetIntent( cells[ orders[ cellId ] ] );
     let previousUnits = controller.buildUnitRecords();
@@ -3108,53 +2861,86 @@ T.test( "TacticFinder — one example for each tactic", function() {
 } );
 
 T.test( "The options of the rules — they reach the games, the recordings, the training, and the laboratory", function() {
-    function getTuning( { majority, front, turn } ) { return { majority: majority, front: front, turn: turn }; }
-    let standard = { majority: true, front: 6, turn: 3 };
-    [ [ "", standard ], [ "majority=false", { ...standard, majority: false } ], [ "front=3 turn=1", { majority: true, front: 3, turn: 1 } ] ].forEach( function( [ line, expected ] ) {
+    [ [ "", { majority: true } ], [ "majority=false", { majority: false } ], [ "module=facing front=3 turn=1", { majority: true, front: 3, turn: 1 } ] ].forEach( function( [ line, expected ] ) {
         let settings = new GameSettings().getCopyWith( { players: "External,External", ...( line ? GameSettings.parse( line ) : {} ) } );
         let controller = new ServerController( function() {} );
         controller.startGame( { ...settings.getGameConfig(), seed: 1 } );
+        function getTuning( record ) { return Object.fromEntries( [ "majority", "front", "turn" ].filter( function( name ) { return name in record; } ).map( function( name ) { return [ name, record[ name ] ]; } ) ); }
         T.assertDeepEqual( controller.game.tuning, expected, "the game, with \"" + line + "\"" );
         T.assertDeepEqual( getTuning( controller.buildHeaderRecord().config ), expected, "the recording, with \"" + line + "\"" );
-        T.assertDeepEqual( getTuning( new GameBatch( settings, 1, 5, gameRules, createFakeArchive() ).getDescription() ), expected, "the training, with \"" + line + "\"" );
+        T.assertDeepEqual( getTuning( new GameBatch( settings, 1, 5, createFakeArchive() ).getDescription() ), expected, "the training, with \"" + line + "\"" );
     } );
 
     // Two attackers against a target that is defended by the only friend next to it //
     let designedMap = new DesignedMap( "test", drawingDescription.replace( "Flee", "Guard" ) + [ "    # # # #", "   # # A # #", "  # B B A # #", " # # # # # # #", "  # # # # # #", "   # # # # #", "    # # # #" ].join( "\n" ) );
     let [ withMajority, withoutMajority ] = [ true, false ].map( function( isMajorityEnough ) {
-        return new Laboratory( gameRules, undefined, { majority: isMajorityEnough } ).play( "test", [ { name: "A", plan: "Rush" }, { name: "B", plan: "Guard" } ], 1, { seed: 1, position: designedMap.position } );
+        return new Laboratory( GameModule.get(), undefined, { majority: isMajorityEnough } ).play( "test", [ { name: "A", plan: "Rush" }, { name: "B", plan: "Guard" } ], 1, { seed: 1, position: designedMap.position } );
     } );
     T.assertEqual( withMajority.capturesNumber > withoutMajority.capturesNumber, true, "the laboratory" );
 } );
 
+function getUnfairQuestions( gameModule, tuning ) { // Gets the questions of the check of fairness whose answer is not yes //
+    let answers = FairnessCheck.run( gameModule, tuning );
+    return Object.keys( answers ).filter( function( question ) { return answers[ question ] !== "yes"; } );
+}
+
 T.test( "FairnessCheck — it finds the unfair rules", function() {
-    function getUnfairQuestions( resolve, tuning ) {
-        let answers = FairnessCheck.run( resolve ? [ new Rule( "Test", resolve ), ...gameRules ] : gameRules, tuning );
-        return Object.keys( answers ).filter( function( question ) { return answers[ question ] !== "yes"; } );
+    function getModuleWith( resolve ) {
+        return createTestModule( { getRules: function( baseRules ) { return [ new Rule( "Test", resolve ), ...baseRules ]; } } );
     }
     function denyIf( condition ) {
         return function( round ) {
             for ( let unitId in round.intents ) if ( condition( round.intents[ unitId ] ) ) round.intents[ unitId ].deniedBy( Intent.DenyReason.MovementBlock );
         };
     }
-    T.assertDeepEqual( getUnfairQuestions( null ), [], "the rules of the game are fair" );
-    T.assertDeepEqual( getUnfairQuestions( null, { majority: false } ), [], "the rules of the game are fair without the majority too" );
-    [ 5, 3, 1 ].forEach( function( front ) { T.assertDeepEqual( getUnfairQuestions( null, { front: front } ), [], "they are fair with a front of " + front + " too" ); } );
-    T.assertDeepEqual( getUnfairQuestions( null, { front: 3, turn: 1 } ), [ "Left and right are equal" ], "whoever turns slowly must choose a side" );
-    T.assertDeepEqual( getUnfairQuestions( denyIf( function( intent ) { return intent.step.direction === Step.Direction.East; } ) ), [ "All the directions are equal" ], "nobody can go east" );
-    T.assert( getUnfairQuestions( denyIf( function( intent ) { return intent.unit.currentPlayer.id === "p1"; } ) ).includes( "All the players are equal" ), "the first player cannot move" );
-    T.assert( getUnfairQuestions( denyIf( function( intent ) { return intent.currentCell.x === 0; } ) ).includes( "All the places are equal" ), "nobody can leave a column" );
-    T.assert( getUnfairQuestions( denyIf( function() { return Math.random() < 0.1; } ) ).includes( "The same orders always have the same result" ), "the rules depend on chance" );
-    T.assert( getUnfairQuestions( function( round ) {
+    T.assertDeepEqual( getUnfairQuestions( GameModule.get() ), [], "the rules of the game are fair" );
+    T.assertDeepEqual( getUnfairQuestions( GameModule.get(), { majority: false } ), [], "the rules of the game are fair without the majority too" );
+    T.assertDeepEqual( getUnfairQuestions( getModuleWith( denyIf( function( intent ) { return intent.step.direction === Step.Direction.East; } ) ) ), [ "All the directions are equal" ], "nobody can go east" );
+    T.assert( getUnfairQuestions( getModuleWith( denyIf( function( intent ) { return intent.unit.currentPlayer.id === "p1"; } ) ) ).includes( "All the players are equal" ), "the first player cannot move" );
+    T.assert( getUnfairQuestions( getModuleWith( denyIf( function( intent ) { return intent.currentCell.x === 0; } ) ) ).includes( "All the places are equal" ), "nobody can leave a column" );
+    T.assert( getUnfairQuestions( getModuleWith( denyIf( function() { return Math.random() < 0.1; } ) ) ).includes( "The same orders always have the same result" ), "the rules depend on chance" );
+    T.assert( getUnfairQuestions( getModuleWith( function( round ) {
         let movingIntents = Object.values( round.intents ).filter( function( intent ) { return intent.step.nextCell !== intent.currentCell; } );
         if ( movingIntents.length > 0 ) movingIntents[ 0 ].deniedBy( Intent.DenyReason.MovementBlock );
-    } ).includes( "The order of the units does not matter" ), "the first unit cannot move" );
+    } ) ).includes( "The order of the units does not matter" ), "the first unit cannot move" );
+} );
+
+T.test( "TextReplay — a round as a drawing, with what each unit has done", function() {
+    let controller = new ServerController( function() {} );
+    controller.startGame( { module: GameModule.get(), players: [ { name: "One", type: "External" }, { name: "Two", type: "External" } ], position: { config: { length: 3 }, holeCells: [ [ 0, 2 ] ], units: [
+        { x: 0, y: 0, playerId: "p1" }, { x: 1, y: 0, playerId: "p2" }, { x: 2, y: -2, playerId: "p2" }, { x: -2, y: 0, playerId: "p1" }, { x: 0, y: -2, playerId: "p3" }
+    ] } } );
+    let lines = [ controller.buildHeaderRecord() ];
+    let units = Object.values( controller.game.units ), map = controller.game.map;
+    units[ 0 ].setTargetIntent( map.getCell( 1, 0 ) );
+    units[ 3 ].setTargetIntent( map.getCell( -2, 1 ) );
+    controller.game.playNextRound();
+    lines.push( controller.buildRoundRecord() );
+    let replay = new TextReplay( lines.map( function( line ) { return JSON.stringify( line ); } ).join( "\n" ) );
+    let number = replay.rounds[ 0 ].n;
+    T.assert( replay.describePlayers().startsWith( "A = One, B = Two, n = Resource. Module standard" ), "who plays" );
+    T.assertEqual( replay.describeRound( number ), [
+        "ROUND " + number + ". Units before it: A 2, B 2, n 1",
+        "    -2,2    . . #",
+        "    -2,1   . . . .",
+        "    -2,0  A . A B .",
+        "   -1,-1   . . . .",
+        "    0,-2    n . B",
+        "  A in 0,0 attacks B east to 1,0: done",
+        "  B in 1,0 holds. CAPTURED by A",
+        "  The others: 1 move freely, 2 hold"
+    ].join( "\n" ), "the whole map" );
+
+    let text = replay.describeRound( number, [ -2, 0 ] );
+    T.assert( text.includes( "A in -2,0 steps" ) && !text.includes( "move freely" ), "close to a cell, all the steps are written" );
+    T.assert( getError( function() { replay.describeRound( 99 ); } ).includes( "99" ), "there is no such round" );
+    T.assert( getError( function() { new TextReplay( "{}" ); } ).includes( "not the recording" ), "another file" );
 } );
 
 T.test( "Laboratory — a team that closes the ways out catches a lone unit", function() {
     let designedMap = new DesignedMap( "test", drawingDescription + [ "    . . . .", "   . . . . .", "  . A . . A .", " . . . B . . .", "  . . . . . .", "   . . A . .", "    . . . ." ].join( "\n" ) );
     let recordings = [];
-    let laboratory = new Laboratory( gameRules, function() {
+    let laboratory = new Laboratory( GameModule.get(), function() {
         let lines = [];
         recordings.push( lines );
         return { write: function( line ) { lines.push( line ); }, close: function() {} };
@@ -3164,7 +2950,7 @@ T.test( "Laboratory — a team that closes the ways out catches a lone unit", fu
     } );
     T.assert( results.some( function( result ) { return result.winner === 0; } ), "sometimes the unit is caught" );
     results.forEach( function( result, index ) {
-        let tactics = Laboratory.findTactics( recordings[ index ].join( "\n" ) ).map( function( tactic ) { return tactic.tactic; } );
+        let tactics = new TextReplay( recordings[ index ].join( "\n" ) ).getTactics().map( function( tactic ) { return tactic.tactic; } );
         T.assertDeepEqual( tactics, result.tactics, "the recording contains the same tactics" );
         T.assertEqual( result.capturesNumber, result.winner === 0 ? 1 : 0, "captures" );
     } );

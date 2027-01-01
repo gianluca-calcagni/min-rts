@@ -1,18 +1,12 @@
 """Tests for minrts.play and minrts.connection: they join the games of a real server."""
 
-import os
-import shutil
 import threading
 import time
 
-from minrts import REPOSITORY
 from minrts.connection import Seat
 from minrts.play import RandomPolicy, play_game
 
-DEFAULT_RULES = os.path.join(REPOSITORY, "src", "server", "rules.js")
-NOBODY_MOVES = """const gameRules = [ new Sight( "Two steps", () => 2 ), new Rule( "Nobody moves", function( round ) {
-    for ( let id in round.intents ) round.intents[ id ].deniedBy( Intent.DenyReason.MovementBlock );
-} ) ];"""
+from .conftest import NOBODY_MOVES
 
 
 def test_play_a_whole_game(start_server):
@@ -24,10 +18,10 @@ def test_play_a_whole_game(start_server):
     assert results and results[0]["result"] in ("Victory", "Defeat")
 
 
-def test_edit_the_rules_during_a_game(start_server, tmp_path):
-    rules = tmp_path / "rules.js"
-    rules.write_text(NOBODY_MOVES)
-    seat = Seat(start_server("players=External,Marching", "length=5", "seed=1", "unknownHoles=false", f"rules={rules}"))
+def test_edit_the_rules_during_a_game(start_server, write_module):
+    options = write_module("still", NOBODY_MOVES)
+    seat = Seat(start_server("players=External,Marching", "length=5", "seed=1", "unknownHoles=false",
+                             *(f"{name}={value}" for name, value in options.items())))
 
     def go_somewhere() -> bool:
         """Try all the directions. Returns true if the unit has moved."""
@@ -40,13 +34,13 @@ def test_edit_the_rules_during_a_game(start_server, tmp_path):
         return False
 
     assert not go_somewhere()
-    rules.write_text("const gameRules = [ oops")
+    write_module("still", "GameModule.define( oops")
     time.sleep(1)
     assert not go_somewhere(), "a mistake in the file changes nothing"
-    rules.write_text("const gameRules = [];")
+    write_module("still", NOBODY_MOVES.replace("new Rule(", "").replace("} )", "}"))
     time.sleep(1)
     assert not go_somewhere(), "rules that decide nothing are refused"
-    shutil.copyfile(DEFAULT_RULES, rules)
+    write_module("still", 'GameModule.define( "still", function() { return { base: "standard" }; } );')
     time.sleep(1)
     assert go_somewhere()
     seat.close()

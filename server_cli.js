@@ -8,7 +8,7 @@
 //   node server_cli.js                                                  play from this computer, at http://localhost:8080
 //   node server_cli.js host=0.0.0.0 port=80 players=Human,Human         accept the other computers too, and let two people play each other
 //   node server_cli.js players=Human,External                           let a person play against a trained AI
-//   node server_cli.js rules=myRules.js                                 play with different rules, which can be edited during the games
+//   node server_cli.js module=facing                                    play another version of the game. Its rules can be edited during the games
 //   node server_cli.js training=32 players=External,External            play many games with one training program: see python/minrts/game_batch.py
 
 const fs = require( "fs" );
@@ -17,8 +17,8 @@ const os = require( "os" );
 const path = require( "path" );
 const readline = require( "readline" );
 const { ServerWebSocket } = require( "./src/server/webSocketServer.js" );
-const { DEFAULT_RULES, loadScripts, runSafely } = require( "./src/server/nodeScripts.js" );
-const { GameSettings, GameServer, GameBatch, Rule, ServerTerminal, RemoteConnection, getSearch } = loadScripts( [ "GameSettings", "GameServer", "GameBatch", "Rule", "ServerTerminal", "RemoteConnection", "getSearch" ] );
+const { MODULES_FOLDER, loadScripts, loadGameModules, runSafely } = require( "./src/server/nodeScripts.js" );
+const { GameModule, GameSettings, GameServer, GameBatch, ServerTerminal, RemoteConnection, getSearch } = loadScripts( [ "GameModule", "GameSettings", "GameServer", "GameBatch", "ServerTerminal", "RemoteConnection", "getSearch" ] );
 
 // CLASSES //
 
@@ -89,7 +89,7 @@ class FolderArchive { // Keeps the recordings in a folder, one file for each gam
 
 function readArguments( args ) { // Splits the arguments between those about this program and those about the games //
     console.assert( args, "Null argument found on function", args );
-    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: path.join( __dirname, "recordings" ), rules: DEFAULT_RULES, training: "", maxRounds: "200", positions: "" };
+    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: path.join( __dirname, "recordings" ), modules: MODULES_FOLDER, training: "", maxRounds: "200", positions: "", reward: "" };
     let settingTexts = {}; // the settings are checked all together, because some of them depend on the others
     args.forEach( function( arg ) {
         let nameToText = GameSettings.parse( arg );
@@ -100,11 +100,12 @@ function readArguments( args ) { // Splits the arguments between those about thi
             Object.assign( settingTexts, nameToText );
         }
     } );
-    return { hostConfig, settings: new GameSettings().getCopyWith( settingTexts ) };
+    let modulePaths = loadGameModules( GameModule, hostConfig.modules );
+    return { hostConfig, modulePaths, settings: new GameSettings().getCopyWith( settingTexts ) };
 }
 
-function handleRequest( request, response ) { // Gives the files of the game to the browsers //
-    console.assert( request && response, "Null argument found on function", request, response );
+function handleRequest( modulesFolder, request, response ) { // Gives the files of the game to the browsers //
+    console.assert( modulesFolder && request && response, "Null argument found on function", modulesFolder, request, response );
     const contentTypes = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".gif": "image/gif", ".png": "image/png", ".jsonl": "application/x-ndjson" };
     let url;
     try {
@@ -122,8 +123,9 @@ function handleRequest( request, response ) { // Gives the files of the game to 
     }
 
     // Only the pages and what they need are available: not the hidden files, and not those in the other folders //
-    let isValid = /^\/([\w-]+\.html|src\/(shared|client|server)\/[\w-]+\.js|styles\/[\w-]+\.css|assets\/(fonts|gifs|events|replays)\/[\w-]+\.(woff2|gif|png|jsonl))$/.test( url.pathname ) && ( request.method === "GET" || request.method === "HEAD" );
-    fs.readFile( path.join( __dirname, isValid ? url.pathname : "" ), function( error, content ) {
+    let isValid = /^\/([\w-]+\.html|src\/(shared|client|server)\/[\w-]+\.js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2|modules\/[\w-]+\.js|modules\/[\w-]+\/([\w-]+\.(html|css|js)|(images|recordings)\/[\w-]+\.(gif|png|jsonl)))$/.test( url.pathname ) && ( request.method === "GET" || request.method === "HEAD" );
+    let fileName = url.pathname.startsWith( "/modules/" ) ? path.join( modulesFolder, url.pathname.slice( "/modules/".length ) ) : path.join( __dirname, url.pathname );
+    fs.readFile( isValid ? fileName : __dirname, function( error, content ) {
         if ( !isValid || error ) {
             response.writeHead( 404, { "Content-Type": "text/plain" } ).end( "Not found" );
         } else {
@@ -142,14 +144,14 @@ function getAddresses( host, port ) { // Gets the addresses to be written in a b
     return addresses;
 }
 
-function watchRules( fileName, server, print ) { // Changes the rules of a server as soon as their file changes, without interrupting the games //
-    console.assert( fileName && server && print, "Null argument found on function", fileName, server, print );
-    fs.watchFile( fileName, { interval: 500 }, function() {
+function watchModule( modulePath, server, print ) { // Changes the rules of a server as soon as the file of a module changes, without interrupting the games //
+    console.assert( modulePath && server && print, "Null argument found on function", modulePath, server, print );
+    fs.watchFile( modulePath, { interval: 500 }, function() {
         try {
-            let text = fs.readFileSync( fileName, "utf8" );
-            runSafely( function() { server.changeRules( text ); } );
+            GameModule.read( fs.readFileSync( modulePath, "utf8" ) );
+            runSafely( function() { server.updateModules(); } );
         } catch ( e ) {
-            print( "The rules in " + fileName + " are not valid, so nothing has changed. " + e.message );
+            print( "There is a mistake in " + modulePath + ", so nothing has changed. " + e.message );
         }
     } );
 }
@@ -189,15 +191,14 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
     }
     console.assert = function() {}; // the checks of the arguments would take almost half of the time
 
-    let rules = Rule.read( fs.readFileSync( hostConfig.rules, "utf8" ) );
     let positions = hostConfig.positions ? GameBatch.readPositions( fs.readFileSync( hostConfig.positions, "utf8" ) ) : [];
-    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), rules, new FolderArchive( hostConfig.recordings ), positions );
+    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), new FolderArchive( hostConfig.recordings ), positions, hostConfig.reward );
     try {
         write( Buffer.from( JSON.stringify( batch.getDescription() ) + "\n" ) );
         while ( true ) {
             let state = batch.getState();
             let unitsNumber = state.gameIndexes.length;
-            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.areTurning, state.results, state.outcomes, state.observations ].map( function( numbers ) {
+            write( Buffer.concat( [ new Uint32Array( [ unitsNumber ] ), state.unitCounts, state.gameIndexes, state.unitIndexes, state.playerIndexes, state.results, state.outcomes, state.observations, state.rewards ].map( function( numbers ) {
                 return Buffer.from( numbers.buffer, numbers.byteOffset, numbers.byteLength );
             } ) ) );
             let actions = read( unitsNumber );
@@ -209,10 +210,10 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
     }
 }
 
-function startServer( hostConfig, settings ) { // Accepts the players, until this program is closed //
-    console.assert( hostConfig && settings, "Null argument found on function", hostConfig, settings );
+function startServer( hostConfig, modulePaths, settings ) { // Accepts the players, until this program is closed //
+    console.assert( hostConfig && modulePaths && settings, "Null argument found on function", hostConfig, modulePaths, settings );
     const input = readline.createInterface( { input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY && process.stdout.isTTY } );
-    const httpServer = http.createServer( handleRequest );
+    const httpServer = http.createServer( handleRequest.bind( null, hostConfig.modules ) );
 
     function print( text, url ) { // Prints a line, without disturbing what the host is writing //
         if ( input.terminal ) {
@@ -226,8 +227,7 @@ function startServer( hostConfig, settings ) { // Accepts the players, until thi
     const server = new GameServer( settings, function( text ) {
         print( new Date().toLocaleTimeString() + "  " + text );
     }, new FolderArchive( hostConfig.recordings ) );
-    if ( hostConfig.rules !== DEFAULT_RULES ) server.changeRules( fs.readFileSync( hostConfig.rules, "utf8" ) );
-    watchRules( hostConfig.rules, server, print );
+    modulePaths.forEach( function( modulePath ) { watchModule( modulePath, server, print ); } );
 
     setInterval( function() { server.checkLatePlayers(); }, 1000 );
 
@@ -281,12 +281,14 @@ function startServer( hostConfig, settings ) { // Accepts the players, until thi
 // PROGRAM //
 
 try {
-    const { hostConfig, settings } = readArguments( process.argv.slice( 2 ) );
+    const { hostConfig, modulePaths, settings } = readArguments( process.argv.slice( 2 ) );
     if ( hostConfig.training ) {
         startTraining( hostConfig, settings );
     } else {
-        if ( hostConfig.positions ) throw new Error( "The option positions needs the option training" );
-        startServer( hostConfig, settings );
+        for ( let name of [ "positions", "reward" ] ) {
+            if ( hostConfig[ name ] ) throw new Error( "The option " + name + " needs the option training" );
+        }
+        startServer( hostConfig, modulePaths, settings );
     }
 } catch ( e ) {
     console.error( e.message );

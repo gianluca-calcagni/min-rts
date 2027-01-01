@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — Facing — How To Play</title>
+        <link type="text/css" rel="stylesheet" href="../../styles/style.css" />
+        <link type="text/css" rel="stylesheet" href="../../styles/instructions.css" />
+    </head>
+    <body class="is-body instructions-body">
+
+        <header class="instructions-header">
+            <a href="../../index.html" class="instructions-back">← Back to game</a>
+            <h1>MIN RTS — Facing</h1>
+        </header>
+
+        <main class="instructions-main">
+
+            <section>
+                <h2>What is different</h2>
+                <p>
+                    This is the <a href="../standard/instructions.html">standard game</a> with one more rule: <strong>each piece looks in one direction</strong>.
+                    It can step, attack and defend only towards what is in front of it. To go anywhere else, it must first spend a round to turn.
+                </p>
+                <figure class="instructions-gif">
+                    <img src="images/turned.gif" alt="A light-blue piece looks to the left, but it wants to go to the right. In the first round the white light on its rim goes to the right side, in the second one the piece moves" loading="lazy" />
+                    <figcaption>In the first round the piece turns, in the second one it moves</figcaption>
+                </figure>
+                <ul class="instructions-nested-list">
+                    <li><strong>White light on the rim</strong>: where the piece looks. The pieces that have never moved have no light, and their first direction is free</li>
+                    <li><strong>Turning is automatic</strong>: give your orders as usual, and the piece turns by itself when it needs to</li>
+                    <li><strong>A piece that turns does nothing else</strong>: it neither attacks, nor defends, nor blocks anybody</li>
+                    <li><strong>The sight does not change</strong>: a piece still sees all around itself</li>
+                </ul>
+                <p>
+                    So a piece that is attacked from the side or from behind cannot attack back in time, and a piece that runs away must lose a round to change its way.
+                </p>
+            </section>
+
+            <section>
+                <h2>Its options</h2>
+                <table class="instructions-table">
+                    <thead>
+                        <tr><th>Option</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><code>front</code></td><td>How many of the six cells around a piece are in front of it: 1, 3 or 5.</td></tr>
+                        <tr><td><code>turn</code></td><td>How much a piece can turn in one round, in sixths of a circle. With 3 it can turn towards any direction at once.</td></tr>
+                    </tbody>
+                </table>
+            </section>
+
+            <section id="withdrawn">
+                <h2>Its event</h2>
+                <p>
+                    A piece that spends the round to turn has the event <code>Withdrawn</code> of the <a href="../standard/events.html">event taxonomy</a>, because it gave up its action.
+                    The light goes to another side of the rim, and there is no other sign: nothing stopped the piece. The attribute of the piece is <code>data-property-facing="&lt;dir&gt;"</code>.
+                </p>
+            </section>
+
+        </main>
+
+        <footer class="instructions-footer">
+            <a href="../../index.html">← Back to game</a>
+            <p>
+                MIN-RTS is free software, released under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL v3</a> license, without any warranty. Copyright © 2026 Gianluca Calcagni. <a href="https://github.com/gianluca-calcagni/min-rts">Source code</a>
+            </p>
+        </footer>
+
+    </body>
+</html>

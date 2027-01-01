@@ -5,7 +5,7 @@
 
 // CLASSES //
 
-class DesignedMap { // A small map with a purpose, read from a drawing. The drawings are in assets/maps, and their format is described in RULES_GUIDE.md //
+class DesignedMap { // A small map with a purpose, read from a drawing. The drawings are in the folders maps of the modules, and their format is described in RULES_GUIDE.md //
     // INSTANCE PROPERTIES //
     name;      // name of its file
     question;  // what this map is for
@@ -68,14 +68,14 @@ class DesignedMap { // A small map with a purpose, read from a drawing. The draw
 
 class TacticFinder { // Finds the tactics that occur during a game, from what is written in its recording //
     // INSTANCE PROPERTIES //
-    #map;             // the Map, with its holes
+    map;              // the Map, with its holes
     #neutralPlayerId; // ID of the neutral player
-    #front;           // number of cells in front of each unit
+    #module;          // the GameModule of the game. It may add its own tactics
+    #tuning;          // the options of its rules
 
     // STATIC PROPERTIES //
-    static Tactic = Object.freeze({
+    static Tactic = Object.freeze({ /* the same for all the modules */
         "Pincer":     "Pincer",     /* a unit was captured while it was stepping away, because a friend of its attacker was closing its way out */
-        "Flank":      "Flank",      /* a unit was captured by somebody who was not in front of it, so it could not attack back */
         "Pin":        "Pin",        /* a unit was captured although a friend was defending it, because the defender was attacked too */
         "Breach":     "Breach",     /* a unit was captured although a friend was defending it, and nobody was attacking the defender */
         "Defence":    "Defence",    /* a unit was attacked, but a friend defended it */
@@ -83,12 +83,13 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
     });
 
     // CONSTRUCTOR //
-    constructor( header ) { // The argument is the first line of a recording //
-        console.assert( header, "Null argument found on constructor", header );
-        let map = this.#map = new Map( header.config.length, header.config.shape, header.config.degreesOfFreedom );
+    constructor( header, gameModule ) { // The first argument is the first line of a recording //
+        console.assert( header && gameModule, "Null argument found on constructor", header, gameModule );
+        let map = this.map = new Map( header.config.length, header.config.shape, header.config.degreesOfFreedom );
         for ( let cellId in map.cells ) map.cells[ cellId ].isHole = false;
         header.holeCells.forEach( function( coords ) { map.getCell( coords[ 0 ], coords[ 1 ] ).isHole = true; } );
-        this.#front = header.config.front ?? Round.DEFAULT_TUNING.front; /* the older recordings do not mention it */
+        this.#module = gameModule;
+        this.#tuning = { ...gameModule.getTuning(), ...header.config }; /* the older recordings do not mention all the options */
         this.#neutralPlayerId = header.players[ header.players.length - 1 ].id;
     }
 
@@ -99,14 +100,9 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
     }
 
     // METHODS //
-    #isFlanked( unit, attackers ) { // Checks if some attacker is not in front of a unit. The arguments are records of units, before the round //
-        console.assert( unit && attackers, "Null argument found on method", this, unit, attackers );
-        if ( !unit.direction ) return false;
-        let cell = this.#map.getCell( unit.x, unit.y );
-        return attackers.some( function( attacker ) {
-            let direction = new Step( cell, this.#map.getCell( attacker.x, attacker.y ) ).direction;
-            return 2*Math.abs( mathMod( orderedDirValues.indexOf( direction ) - orderedDirValues.indexOf( unit.direction ), 6, -2 ) ) > this.#front;
-        }, this );
+    #getUnit( unitRecord ) { // Gets a unit from its record, as the functions of the modules expect it //
+        console.assert( unitRecord, "Null argument found on method", this, unitRecord );
+        return { currentCell: this.map.getCell( unitRecord.x, unitRecord.y ), properties: unitRecord.properties || {} };
     }
     find( previousUnits, roundRecord ) { // Gets { captures, tactics } of a round. The arguments are the units before the round, and the line of the recording //
         console.assert( previousUnits && roundRecord, "Null argument found on method", this, previousUnits, roundRecord );
@@ -119,7 +115,7 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
             /* The older recordings do not know what the captured units wanted to do. In such a case their target is unknown */
             let unit = previousIdToUnit[ intent.unitId ];
             let ownIntent = intent.ownIntent || ( unit.playerId === newOwners[ unit.id ] ? intent : null );
-            if ( ownIntent && ownIntent.denyReason === Intent.DenyReason.Turning ) ownIntent = { toX: unit.x, toY: unit.y }; // it had no effect on the others, as if it was holding //
+            if ( ownIntent && ownIntent.outcome === Intent.Outcome.Withdrawn ) ownIntent = { toX: unit.x, toY: unit.y }; // it had no effect on the others, as if it was holding //
             return { unitId: unit.id, playerId: unit.playerId, from: [ unit.x, unit.y ].toString(), to: ownIntent ? [ ownIntent.toX, ownIntent.toY ].toString() : null };
         } );
         let unitIdToIntent = {}, targetToIntents = {};
@@ -141,12 +137,15 @@ class TacticFinder { // Finds the tactics that occur during a game, from what is
                 captures.push( { unitId: unit.id, playerId: unit.playerId, isNeutral: intent.playerId === finder.#neutralPlayerId } );
                 let isLeaving = intent.to && intent.from !== intent.to && !previousCells.has( intent.to );
                 if ( isLeaving && targetToIntents[ intent.to ].some( function( other ) { return other.playerId === unit.playerId; } ) ) add( TacticFinder.Tactic.Pincer, unit.playerId );
-                if ( finder.#isFlanked( previousIdToUnit[ unit.id ], getAttackers( intent ).filter( function( other ) { return other.playerId === unit.playerId; } ).map( function( other ) { return previousIdToUnit[ other.unitId ]; } ) ) ) add( TacticFinder.Tactic.Flank, unit.playerId );
+                let attackers = getAttackers( intent ).filter( function( other ) { return other.playerId === unit.playerId; } ).map( function( other ) { return finder.#getUnit( previousIdToUnit[ other.unitId ] ); } );
+                for ( let tactic in finder.#module.tactics ) {
+                    if ( finder.#module.tactics[ tactic ]( finder.#getUnit( previousIdToUnit[ unit.id ] ), attackers, finder.#tuning ) ) add( tactic, unit.playerId );
+                }
                 let defenders = getDefenders( intent );
                 let areAllPinned = defenders.every( function( defender ) { return getAttackers( defender ).length > 0; } );
                 if ( defenders.length > 0 ) add( areAllPinned ? TacticFinder.Tactic.Pin : TacticFinder.Tactic.Breach, unit.playerId );
             } else if ( [ unit.x, unit.y ].toString() === intent.from && getAttackers( intent ).length > 0 && getDefenders( intent ).length > 0 ) {
-                add( TacticFinder.isChokepoint( finder.#map.getCell( unit.x, unit.y ) ) ? TacticFinder.Tactic.Chokepoint : TacticFinder.Tactic.Defence, unit.playerId );
+                add( TacticFinder.isChokepoint( finder.map.getCell( unit.x, unit.y ) ) ? TacticFinder.Tactic.Chokepoint : TacticFinder.Tactic.Defence, unit.playerId );
             }
         } );
         return { captures: captures, tactics: tactics };
@@ -169,21 +168,21 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
     });
 
     // FUNCTIONS //
-    static run( rules, tuning = {} ) { // Gets a map from question to answer //
-        console.assert( rules, "Null argument found on function", rules );
+    static run( gameModule, tuning = {} ) { // Gets a map from question to answer //
+        console.assert( gameModule, "Null argument found on function", gameModule );
         let answers = {};
         for ( let name in FairnessCheck.Change ) {
             let change = FairnessCheck.Change[ name ];
             let failuresNumber = 0;
             for ( let seed = 1; seed <= FairnessCheck.GAMES_NUMBER; ++seed ) {
-                if ( !FairnessCheck.#isGameFair( rules, tuning, change, seed ) ) ++failuresNumber;
+                if ( !FairnessCheck.#isGameFair( gameModule, tuning, change, seed ) ) ++failuresNumber;
             }
             answers[ change.question ] = failuresNumber === 0 ? "yes" : "NO, in " + failuresNumber + " games out of " + FairnessCheck.GAMES_NUMBER;
         }
         return answers;
     }
-    static #isGameFair( rules, tuning, { sort, getSeat, getCoords }, seed ) { // Plays the same game twice, the second time with a change, and compares the two after each round //
-        console.assert( rules && Number.isInteger(seed), "Invalid argument found on function", rules, seed );
+    static #isGameFair( gameModule, tuning, { sort, getSeat, getCoords }, seed ) { // Plays the same game twice, the second time with a change, and compares the two after each round //
+        console.assert( gameModule && Number.isInteger(seed), "Invalid argument found on function", gameModule, seed );
         /* This shape has no special direction, not even when somebody crosses its edges. A hexagon is different from its mirror image instead */
         let rng = new SeededRandom( seed );
         function createMap() { return new Map( FairnessCheck.MAP_LENGTH, Map.Shape.Rhombus ); }
@@ -199,7 +198,7 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
         units.forEach( function( unit ) { unit.changedCell = change( unit.cell ); unit.changedSeat = getSeat ? getSeat( unit.seat ) : unit.seat; } );
         function createGame( holeCells, unitRecords, gameSeed ) {
             Gamer.counter = 0; // the IDs of the players depend on their seats only
-            let game = new Game( [ "A", "B", "C" ].map( function( name ) { return new Gamer( name ); } ), createMap(), Game.Pattern.Empty, gameSeed, rules, 1, tuning );
+            let game = new Game( [ "A", "B", "C" ].map( function( name ) { return new Gamer( name ); } ), createMap(), Game.Pattern.Empty, gameSeed, gameModule, 1, tuning );
             game.setPosition( { holeCells: holeCells, units: unitRecords } );
             game.playNextRound();
             return game;
@@ -231,42 +230,18 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
     }
 }
 
-class Laboratory { // Tries some rules //
+class Laboratory { // Tries a module //
     // INSTANCE PROPERTIES //
-    rules;           // list of Rule
+    module;          // the GameModule
     tuning;          // see Round.tuning
     #createRecorder; // function that gets the recorder of a game from its name, or null if there is nothing to record
 
     // CONSTRUCTOR //
-    constructor( rules, createRecorder = function() { return null; }, tuning = {} ) {
-        console.assert( rules && createRecorder, "Null argument found on constructor", rules, createRecorder );
-        this.rules = rules;
+    constructor( gameModule, createRecorder = function() { return null; }, tuning = {} ) {
+        console.assert( gameModule && createRecorder, "Null argument found on constructor", gameModule, createRecorder );
+        this.module = gameModule;
         this.tuning = tuning;
         this.#createRecorder = createRecorder;
-    }
-
-    // FUNCTIONS //
-    static findTactics( text ) { // Gets the list of the tactics in a recording: { round, tactic, unitId, playerId, x, y } //
-        console.assert( typeof text === "string", "Invalid argument found on function", text );
-        let lines = text.split( "\n" ).filter( Boolean ).map( function( line ) { return JSON.parse( line ); } );
-        let finder = new TacticFinder( lines[ 0 ] );
-        return lines.slice( 1 ).flatMap( function( record, index ) {
-            return finder.find( lines[ index ].units, record ).tactics.map( function( tactic ) { return { round: record.n, ...tactic }; } );
-        } );
-    }
-    static describe( results ) { // Gets a line of text about some games with the same players //
-        console.assert( results && results.length > 0, "Null argument found on function", results );
-        function getMedian( numbers ) { return numbers.sort( function( a, b ) { return a - b; } )[ numbers.length >> 1 ]; }
-        function getAverage( getNumber ) { return results.reduce( function( sum, result ) { return sum + getNumber( result ); }, 0 )/results.length; }
-        let outcomes = results[ 0 ].names.map( function( name, seat ) {
-            let wonGames = results.filter( function( result ) { return result.winner === seat; } );
-            return name + " wins " + Math.round( 100*wonGames.length/results.length ) + "%" + ( wonGames.length > 0 ? " (round " + getMedian( wonGames.map( function( result ) { return result.roundsNumber; } ) ) + ")" : "" );
-        } );
-        let numbers = { "captures": getAverage( function( result ) { return result.capturesNumber; } ) };
-        for ( let tactic in TacticFinder.Tactic ) {
-            numbers[ tactic.toLowerCase() ] = getAverage( function( result ) { return result.tactics.filter( function( name ) { return name === tactic; } ).length; } );
-        }
-        return outcomes.join( ", " ) + ". In each game: " + Object.entries( numbers ).filter( function( [ name, number ] ) { return name === "captures" || number >= 0.05; } ).map( function( [ name, number ] ) { return name + " " + number.toFixed( 1 ); } ).join( ", " );
     }
 
     // METHODS //
@@ -274,14 +249,14 @@ class Laboratory { // Tries some rules //
         console.assert( name && players && maxRounds > 0 && config, "Invalid argument found on method", this, name, players, maxRounds, config );
         let controller = new ServerController( function() {}, this.#createRecorder( name ) );
         controller.startGame( {
-            unknownHoles: false, ...config, rules: this.rules, tuning: this.tuning,
+            unknownHoles: false, ...config, module: this.module, tuning: this.tuning,
             players: players.map( function( player ) { return { name: player.name + " (" + player.plan + ")", type: teamPlans[ player.plan ] ? Gamer.Type.External : player.plan }; } )
         } );
         let game = controller.game;
         let gamers = Object.values( game.players ).slice( 0, players.length ); // without the neutral one
         let rng = new SeededRandom( config.seed );
         let teams = gamers.map( function( gamer, seat ) { return teamPlans[ players[ seat ].plan ] ? { plan: teamPlans[ players[ seat ].plan ], team: new Team( gamer, game, rng ) } : null; } ).filter( Boolean );
-        let finder = new TacticFinder( controller.buildHeaderRecord() );
+        let finder = new TacticFinder( controller.buildHeaderRecord(), this.module );
         let result = { names: players.map( function( player ) { return player.name; } ), winner: null, roundsNumber: 0, capturesNumber: 0, tactics: [] };
 
         while ( result.winner === null && result.roundsNumber < maxRounds ) {
@@ -302,6 +277,20 @@ class Laboratory { // Tries some rules //
         controller.closeRecording();
         return result;
     }
+    #describe( results ) { // Gets a line of text about some games with the same players //
+        console.assert( results && results.length > 0, "Null argument found on method", this, results );
+        function getMedian( numbers ) { return numbers.sort( function( a, b ) { return a - b; } )[ numbers.length >> 1 ]; }
+        function getAverage( getNumber ) { return results.reduce( function( sum, result ) { return sum + getNumber( result ); }, 0 )/results.length; }
+        let outcomes = results[ 0 ].names.map( function( name, seat ) {
+            let wonGames = results.filter( function( result ) { return result.winner === seat; } );
+            return name + " wins " + Math.round( 100*wonGames.length/results.length ) + "%" + ( wonGames.length > 0 ? " (round " + getMedian( wonGames.map( function( result ) { return result.roundsNumber; } ) ) + ")" : "" );
+        } );
+        let numbers = { "captures": getAverage( function( result ) { return result.capturesNumber; } ) };
+        for ( let tactic of [ ...Object.keys( TacticFinder.Tactic ), ...Object.keys( this.module.tactics ) ] ) {
+            numbers[ tactic.toLowerCase() ] = getAverage( function( result ) { return result.tactics.filter( function( name ) { return name === tactic; } ).length; } );
+        }
+        return outcomes.join( ", " ) + ". In each game: " + Object.entries( numbers ).filter( function( [ name, number ] ) { return name === "captures" || number >= 0.05; } ).map( function( [ name, number ] ) { return name + " " + number.toFixed( 1 ); } ).join( ", " );
+    }
     tryMap( designedMap, gamesNumber ) { // Plays some games on a designed map, for each pair of plans. It gets a map from the names of the plans to a description //
         console.assert( designedMap && gamesNumber > 0, "Invalid argument found on method", this, designedMap, gamesNumber );
         let descriptions = {};
@@ -311,7 +300,7 @@ class Laboratory { // Tries some rules //
                 for ( let seed = 1; seed <= gamesNumber; ++seed ) {
                     results.push( this.play( [ designedMap.name, planA, planB, seed ].join( "-" ), [ { name: "A", plan: planA }, { name: "B", plan: planB } ], designedMap.maxRounds, { seed: seed, position: designedMap.position } ) );
                 }
-                descriptions[ "A " + planA + ", B " + planB ] = Laboratory.describe( results );
+                descriptions[ "A " + planA + ", B " + planB ] = this.#describe( results );
             }
         }
         return descriptions;
@@ -323,6 +312,6 @@ class Laboratory { // Tries some rules //
             let players = [ "First", "Second", "Third" ].map( function( name ) { return { name: name, plan: type }; } );
             results.push( this.play( [ "whole", type, seed ].join( "-" ), players, maxRounds, { ...new GameSettings().getGameConfig(), seed: seed } ) );
         }
-        return Laboratory.describe( results );
+        return this.#describe( results );
     }
 }

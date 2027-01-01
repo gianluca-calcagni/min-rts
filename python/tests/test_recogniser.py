@@ -16,7 +16,7 @@ from minrts.recogniser import (EMPTY, HOLE, HORIZONS, NEUTRAL, PLAYERS, Recognis
                                describe, find_peaks, get_report)
 from minrts.train_recogniser import get_batch, get_examples, get_losses, join, play_games, train  # noqa: E402
 
-REPLAY = os.path.join(REPOSITORY, "assets", "replays", "snowball.jsonl")
+REPLAY = os.path.join(REPOSITORY, "modules", "standard", "recordings", "snowball.jsonl")
 
 
 @pytest.fixture(scope="module")
@@ -126,7 +126,7 @@ def test_find_peaks():
 
 
 def test_train(node, tmp_path):
-    examples = play_games(os.path.join(REPOSITORY, "python", "ppo_model.pt"), 3, 40, {"length": 5, "seed": 1}, str(tmp_path))
+    examples = play_games(os.path.join(REPOSITORY, "modules", "standard", "ppo_model.pt"), 3, 40, {"length": 5, "seed": 1}, str(tmp_path))
     assert len(examples) >= 3 and not list(tmp_path.iterdir()), "the recordings are erased"
     torch.manual_seed(1)
     model = Recogniser()

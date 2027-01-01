@@ -65,8 +65,6 @@
 
     /* SEMANTIC COLOURS — board */
     --color-light:         rgba( var(--white-rgb), 0.50 );        /* light reflected by the pieces */
-    --color-beacon:        rgb( var(--white-rgb) );               /* where a piece looks, and the edge around it */
-    --color-beacon-edge:   rgba( var(--black-rgb), 0.70 );
     --color-shade:         rgba( var(--black-rgb), 0.50 );        /* side of the pieces that is not lit */
     --color-half-shade:    rgba( var(--black-rgb), 0.27 );
     --color-shadow:        rgba( var(--black-rgb), 0.60 );        /* shadow dropped by the pieces */
@@ -150,7 +148,11 @@
     letter-spacing: 0.2em;
     text-transform: uppercase;
     margin-right: 20px;
-    flex-shrink: 0;
+    flex-shrink: 1000000;   /* the titles of the modules can be long: they are the first to give way */
+    min-width: 70px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* Buttons and lists */
@@ -204,10 +206,10 @@
     pointer-events: none;
 }
 
-/* Stats — flex:1 so it fills remaining space; JS populates it.
+/* Stats — it fills the remaining space; JS populates it.
    The change of the last round, if any, is the only part with a colour */
 #statsElement {
-    flex: 1;
+    flex: 1 1 auto;
     margin-left: 20px;
     color: rgba( var(--color-text-rgb), 0.60 );
     font-size: 15px;
@@ -437,8 +439,32 @@
 .is-server td > input[type="button"] {
     margin: 0 6px 6px 0;
 }
-:is( #prepareButtonElement, #rulesButtonElement ) {
+:is( #prepareButtonElement, #moduleButtonElement, #reloadButtonElement ) {
     margin: 12px 6px 28px 0;
+}
+#modulesElement {
+    max-width: 640px;
+    padding: 20px 24px;
+    background: var(--color-background);
+    border: 1px solid rgba( var(--color-text-rgb), 0.28 );
+    border-radius: 3px;
+    color: var(--color-text);
+}
+#modulesElement::backdrop {
+    background: var(--color-background);
+    opacity: 0.7;
+}
+#modulesElement article {
+    margin-bottom: 24px;
+}
+#modulesElement :is( h3, p, ul ) {
+    margin: 0 0 8px;
+}
+#modulesElement h3 {
+    font-size: 14px;
+}
+#modulesElement ul {
+    padding-left: 18px;
 }
 #terminalElement {
     height: 40vh;
@@ -697,7 +723,7 @@
     border-radius: 50%;
     background-color: var(--stone-color);
     background-image:
-        var( --beacon, linear-gradient( transparent, transparent ) ),
+        var( --module-cue, linear-gradient( transparent, transparent ) ),   /* what a module adds to the piece */
         radial-gradient( ellipse 22% 14% at 33% 23%, var(--color-light), transparent ),
         radial-gradient( circle calc( var(--size) * 0.78 ) at 36% 30%,
             var(--color-light)         0%,
@@ -715,17 +741,6 @@
     filter: grayscale( 1 ) brightness( 0.80 ) contrast( 2.1 );
     mix-blend-mode: luminosity;
 }
-
-/* Facing: a beacon on the rim, on the side where the piece looks. A piece without a direction has none */
-[class*="facing-"] {
-    --beacon: radial-gradient( circle calc( var(--size) * 0.24 ) at var(--beacon-place), var(--color-beacon) 62%, var(--color-beacon-edge) 76%, transparent 92% );
-}
-.facing-north-east { --beacon-place:  73%  10%; }
-.facing-east       { --beacon-place:  96%  50%; }
-.facing-south-east { --beacon-place:  73%  90%; }
-.facing-south-west { --beacon-place:  27%  90%; }
-.facing-west       { --beacon-place:   4%  50%; }
-.facing-north-west { --beacon-place:  27%  10%; }
 
 /* Factions. The label needs the colour too, for the glow of its piece */
 .is-piece.is-self,         label:has( > .is-piece.is-self )         { --stone-color: var(--color-self); }

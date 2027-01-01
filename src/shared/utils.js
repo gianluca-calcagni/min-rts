@@ -274,6 +274,17 @@ function globalToLocalDirection( direction, frame ) { // Translates a direction 
     return frame.isMirrored ? mirrorDirection( rotated ) : rotated;
 }
 
+function getLocalProperties( properties, unitProperties, frame ) { // Translates the properties of a unit into those seen by a player, without the missing ones. The second argument describes them: see GameModule.unitProperties //
+    console.assert( properties && unitProperties, "Null argument found on function", properties, unitProperties );
+    /* Without a player, they stay as they are */
+    let localProperties = {};
+    for ( let name in unitProperties ) {
+        let value = properties[ name ] ?? null;
+        if ( value !== null ) localProperties[ name ] = ( unitProperties[ name ].isDirection && frame ) ? globalToLocalDirection( value, frame ) : value;
+    }
+    return localProperties;
+}
+
 function rotateDirection( direction, sextants ) { // Rotates a direction by some sextants in clockwise order //
     console.assert( direction && Number.isInteger(sextants), "Null argument found on function", direction, sextants );
     let idx = orderedDirValues.indexOf( direction );
@@ -354,7 +365,7 @@ class GameEvent { // Represents what happened to one unit during one round. Even
         "Defended":    "Defended",    /* the unit stayed in its cell and defended a friendly unit */
         "Captured":    "Captured",    /* the unit stayed in its cell and converted another unit */
         "Converted":   "Converted",   /* the unit was converted to another player */
-        "Turned":      "Turned",      /* the unit stayed in its cell, because it had to turn before going where it wanted */
+        "Withdrawn":   "Withdrawn",   /* the unit stayed in its cell, because it spent the round in another way. It depends on the module */
         "DeniedLoop":  "DeniedLoop",  /* the unit was denied because its intent was part of a loop */
         "DeniedHole":  "DeniedHole",  /* the unit was denied because it targeted a hole */
         "DeniedBlock": "DeniedBlock"  /* the unit was denied because it was blocked by some other unit */
@@ -438,10 +449,10 @@ class GameEvent { // Represents what happened to one unit during one round. Even
         console.assert( intent && unit, "Null argument found on function", intent, unit );
         if ( isConverted ) {
             return GameEvent.Type.Converted;
+        } else if ( intent.outcome === "Withdrawn" ) {
+            return GameEvent.Type.Withdrawn;
         } else if ( intent.outcome === "Denied" ) {
             switch( intent.denyReason ) {
-                case "Turning":
-                    return GameEvent.Type.Turned;
                 case "CircularLoop":
                     return GameEvent.Type.DeniedLoop;
                 case "MovementHole":

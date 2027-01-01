@@ -2,7 +2,7 @@
 
 // Computer players. They run next to the server, but they play by the same rules as any other player:
 // they receive the GameInit and RoundResult messages meant for them, and they answer with commands.
-// This file depends on utils.js, neuralNetwork.js and trainedModel.js only: it must never refer to the classes in domain.js.
+// This file depends on utils.js and neuralNetwork.js only: it must never refer to the classes in domain.js.
 
 // CLASSES //
 
@@ -15,6 +15,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
     unitsByCell;   // map: cellId → visible unit, according to the last round
     events;        // list of the events of the last round
     headings = {}; // map: unitId → heading of its last step, for the units that keep marching. A heading is a number of sextants (0–5) in clockwise order
+    unitProperties; // what the units have in this module: map: name → { values, isDirection }
     network;       // neural network that decides the steps of the units, for the trained players only
 
     // STATIC PROPERTIES //
@@ -35,13 +36,14 @@ class Bot { // A computer player. It decides the next step of its units accordin
     ];
 
     // CONSTRUCTOR //
-    constructor( type, seed, gameInit ) {
+    constructor( type, seed, gameInit, getLayersOfModel ) { // The last argument is a function, because only the trained players need a model //
         console.assert( Bot.Type[ type ] && Number.isInteger( seed ) && gameInit, "Invalid argument found on constructor", type, seed, gameInit );
         this.type = type;
         this.rng = new SeededRandom( seed );
         this.mapConfig = gameInit.mapConfig;
+        this.unitProperties = gameInit.module.unitProperties;
         this.rememberHoles( gameInit.holeCells );
-        if ( type === Bot.Type.Trained ) this.network = new NeuralNetwork( trainedModel );
+        if ( type === Bot.Type.Trained ) this.network = new NeuralNetwork( getLayersOfModel() );
     }
 
     // FUNCTIONS //
@@ -211,11 +213,13 @@ class Bot { // A computer player. It decides the next step of its units accordin
             observation.push( heading === lastHeading );
         }
 
-        // Describe where each unit in sight is looking with six more numbers for each cell //
-        observedCellIds.forEach( function( cellId ) {
-            let cellUnit = visibleCellIds[ cellId ] && bot.unitsByCell[ cellId ];
-            orderedDirValues.forEach( function( direction ) { observation.push( cellUnit && cellUnit.direction === direction ); } );
-        } );
+        // Describe the properties of the units in sight, if the module has any, with one more number for each value and for each cell //
+        for ( let name in this.unitProperties ) {
+            observedCellIds.forEach( function( cellId ) {
+                let cellUnit = visibleCellIds[ cellId ] && bot.unitsByCell[ cellId ];
+                bot.unitProperties[ name ].values.forEach( function( value ) { observation.push( cellUnit && cellUnit.properties[ name ] === value ); } );
+            } );
+        }
         return observation.map( function( isTrue ) { return isTrue ? 1 : 0; } );
     }
     getObservedCellIds( position ) { // Gets the IDs of the cells up to two steps away: first the given one, then each ring in clockwise order //

@@ -9,5 +9,5 @@
 
 # Data and generated files: GitHub hides their changes, and it does not count them among the languages of the project
 *.jsonl                    linguist-generated -diff
-experiments/**/*.json      linguist-generated -diff
-src/server/trainedModel.js linguist-generated -diff
+modules/**/*.json          linguist-generated -diff
+modules/*/model.js         linguist-generated -diff

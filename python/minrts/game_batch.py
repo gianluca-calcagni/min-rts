@@ -1,7 +1,7 @@
 """
 Many games at the same time, played by the JS engine: the way to train a model.
 
-The rules, the observations and the computer players are all on the JS side, so they are
+The rules, the rewards, the observations and the computer players are all on the JS side, so they are
 written only once. This module starts some copies of server_cli.js in its training mode,
 and exchanges numbers with them (the format is in docs/ARCHITECTURE.md).
 
@@ -46,8 +46,8 @@ class BatchState(NamedTuple):
     games: np.ndarray         # [units]: index of the game
     players: np.ndarray       # [units]: index of the owner, among the External players
     units: np.ndarray         # [units]: index of the unit, which never changes during a game
-    turning: np.ndarray       # [units]: 1 if the unit has spent the last round to turn
     observations: np.ndarray  # [units, observationSize]: what each unit knows (zeros and ones)
+    rewards: np.ndarray       # [units of the previous state]: what each one has just earned. See "Rewards" in docs/MODULES.md
 
 
 class _Worker:
@@ -67,6 +67,7 @@ class _Worker:
         if not description:
             raise GameBatchError("The training mode of server_cli.js did not start: the reason is above")
         self.description = json.loads(description)
+        self._actions_count = 0
 
     def _read(self, number_type: str, count: int) -> np.ndarray:
         numbers = np.dtype(number_type)
@@ -82,15 +83,16 @@ class _Worker:
         game_indexes = self._read("<u2", units)
         unit_indexes = self._read("<u2", units)
         player_indexes = self._read("u1", units)
-        turning = self._read("u1", units)
         results = self._read("u1", games * players).reshape(games, players)
         outcomes = self._read("u1", games)
         size = self.description["observationSize"]
         observations = self._read("u1", units * size).reshape(units, size)
+        rewards = self._read("<f4", self._actions_count)
         return BatchState(outcomes, results, unit_counts, game_indexes, player_indexes,
-                          unit_indexes, turning, observations)
+                          unit_indexes, observations, rewards)
 
     def send(self, actions: np.ndarray) -> None:
+        self._actions_count = len(actions)
         try:
             self._process.stdin.write(actions.astype("u1").tobytes())
             self._process.stdin.flush()
@@ -122,12 +124,12 @@ class GameBatch:
             games: number of games at the same time, shared among the workers
             workers: number of processes. Each one keeps a core of the computer busy
             max_rounds: number of rounds after which a game is stopped
-            options: options of the server, such as {"length": 9, "rules": "myRules.js"}
+            options: options of the server, such as {"length": 9, "module": "facing"}
         """
         if not 1 <= workers <= games:
             raise ValueError("There must be at least one game for each worker")
         options = dict(options or {})
-        seed = options.get("seed", int.from_bytes(os.urandom(3), "little"))
+        seed = int(options.get("seed", int.from_bytes(os.urandom(3), "little")))
         self._workers: list = []
         self._unit_counts: list = []
         try:

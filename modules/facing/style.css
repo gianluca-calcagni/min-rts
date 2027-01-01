@@ -1,0 +1,13 @@
+/* The direction of the units: a beacon on the rim of each piece, on the side where it looks.
+   A piece without a direction has none. The colours and the pieces are in styles/style.css */
+[data-property-facing] {
+    --color-beacon:      rgb( var(--white-rgb) );
+    --color-beacon-edge: rgba( var(--black-rgb), 0.70 );
+    --module-cue: radial-gradient( circle calc( var(--size) * 0.24 ) at var(--beacon-place), var(--color-beacon) 62%, var(--color-beacon-edge) 76%, transparent 92% );
+}
+[data-property-facing="north-east"] { --beacon-place:  73%  10%; }
+[data-property-facing="east"]       { --beacon-place:  96%  50%; }
+[data-property-facing="south-east"] { --beacon-place:  73%  90%; }
+[data-property-facing="south-west"] { --beacon-place:  27%  90%; }
+[data-property-facing="west"]       { --beacon-place:   4%  50%; }
+[data-property-facing="north-west"] { --beacon-place:  27%  10%; }

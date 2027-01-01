@@ -58,7 +58,7 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
         }
         return targets;
     }
-    observe( unit, round, friendlyTargets, observations, start, hasDirections = false ) { // Writes what a unit knows into a list of numbers, all equal to zero, from a given position on //
+    observe( unit, round, friendlyTargets, observations, start ) { // Writes what a unit knows into a list of numbers, all equal to zero, from a given position on //
         console.assert( unit && round && friendlyTargets && observations && Number.isInteger(start), "Null argument found on method", this, unit, round, friendlyTargets, observations, start );
         /* REMARK: the result must always be the same as Bot.getObservation(), which starts from the messages of the server. See tests.js */
         let sight = this.#sights[ unit.sight ]?.[ unit.currentCell.id ] || this.#lookFrom( unit.currentCell, unit.sight );
@@ -93,12 +93,17 @@ class BatchPlayer { // An External player of one of the games. It knows how to l
         let lastIntent = BatchPlayer.getIntent( round, unit.id );
         observations[ start + 7*sight.cells.length + ( lastIntent && this.#directionIndexes[ lastIntent.step.direction ] || 0 ) ] = 1;
 
-        // Describe where each unit in sight is looking with six more numbers for each cell, only if the units have a direction //
-        if ( !hasDirections ) return;
-        sight.cells.forEach( function( cell, index ) {
-            let direction = sight.areVisible[ index ] && cell.currentUnit?.direction;
-            if ( direction ) observations[ start + GameBatch.OBSERVATION_SIZE + 6*index + this.#directionIndexes[ direction ] - 1 ] = 1;
-        }, this );
+        // Describe the properties of the units in sight, if the module has any, with one more number for each value and for each cell //
+        let position = start + GameBatch.OBSERVATION_SIZE;
+        let unitProperties = unit.parentGame.module.unitProperties;
+        for ( let name in unitProperties ) {
+            let { values, isDirection } = unitProperties[ name ];
+            sight.cells.forEach( function( cell, index ) {
+                let value = sight.areVisible[ index ] ? cell.currentUnit?.properties[ name ] ?? null : null;
+                if ( value !== null ) observations[ position + values.length*index + ( isDirection ? this.#directionIndexes[ value ] - 1 : values.indexOf( value ) ) ] = 1;
+            }, this );
+            position += values.length*sight.cells.length;
+        }
     }
     #lookFrom( cell, steps ) { // Finds what can be observed from a cell, within a number of steps: first the cell itself, then each ring in clockwise order //
         /* What is more than two steps away has no place in the observation */
@@ -114,21 +119,21 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     gamesNumber;   // number of games at the same time
     playersNumber; // number of External players in each game
     maxRounds;     // number of rounds after which a game is stopped
-    rules;         // the rules of all the games
-    observationSize; // numbers that describe what a unit knows: they are more if the units have a direction
+    observationSize; // numbers that describe what a unit knows: they are more if the units have some properties
+    rewardName;    // name of the reward: see GameModule.rewards
     positions;     // list of the positions where the games start from. If it is empty, each game starts as usual
     #settings;     // the GameSettings of all the games
     #archive;      // where to record the games, if the settings ask for it
     #nextSeed;     // seed of the next game
-    #games;        // list of { controller, players, unitIndexes, roundsNumber, needsMessages }
+    #games;        // list of { controller, players, unitIndexes, review, roundsNumber, needsMessages }
     #actors;       // list of the units that are waiting for an action: { player, unit }
+    #rewards;      // Float32Array: for each unit that has acted in the last round, how much it has earned
     #outcomes;     // Uint8Array: for each game, a value of GameBatch.Outcome
     #results;      // Uint8Array: for each player of each game, a value of GameBatch.Result
     #unitCounts;   // Uint16Array: for each player of each game, the number of its units at the end of the last round
 
     // STATIC PROPERTIES //
-    static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows, without the directions
-    static DIRECTIONS_SIZE = 114;  // numbers that describe where the units in sight are looking
+    static OBSERVATION_SIZE = 140; // numbers that describe what a unit knows, without the properties of the units
     static ACTIONS_NUMBER = 7;     // the first action is to hold, the others are the six headings in clockwise order
     static Outcome = Object.freeze({
         "Playing": 0, /* the game goes on */
@@ -142,17 +147,24 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
     });
 
     // CONSTRUCTOR //
-    constructor( settings, gamesNumber, maxRounds, rules, archive, positions = [] ) {
-        console.assert( settings && gamesNumber > 0 && maxRounds > 0 && rules && archive, "Invalid argument found on constructor", settings, gamesNumber, maxRounds, rules, archive );
+    constructor( settings, gamesNumber, maxRounds, archive, positions = [], rewardName = "" ) {
+        console.assert( settings && gamesNumber > 0 && maxRounds > 0 && archive, "Invalid argument found on constructor", settings, gamesNumber, maxRounds, archive );
         this.#settings = settings;
         this.gamesNumber = gamesNumber;
         this.playersNumber = settings.getList( "players" ).filter( function( type ) { return type === Gamer.Type.External; } ).length;
         this.maxRounds = maxRounds;
-        this.rules = rules;
-        this.observationSize = GameBatch.OBSERVATION_SIZE + ( settings.getTuning().front < 6 ? GameBatch.DIRECTIONS_SIZE : 0 );
+        this.observationSize = Object.values( settings.module.unitProperties ).reduce( function( size, property ) {
+            return size + property.values.length*( Bot.observedOffsets.length + 1 );
+        }, GameBatch.OBSERVATION_SIZE );
         this.#archive = archive;
         this.positions = positions;
         if ( this.playersNumber === 0 || settings.getList( "players" ).includes( Gamer.Type.Human ) ) throw new Error( "In a training, the players are either External or computer players" );
+
+        // Choose the reward //
+        let { name, rewards, defaultReward } = settings.module;
+        this.rewardName = rewardName || defaultReward;
+        if ( !this.rewardName ) throw new Error( "The module " + name + " has no reward, so it cannot be used in a training" );
+        if ( !Object.hasOwn( rewards, this.rewardName ) ) throw new Error( "There is no reward called \"" + this.rewardName + "\". Choose from: " + Object.keys( rewards ).join( ", " ) );
 
         // Check all the positions straightaway, rather than in the middle of a training //
         positions.forEach( function( position, index ) {
@@ -172,6 +184,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         this.#unitCounts = new Uint16Array( gamesNumber*this.playersNumber );
         this.#games.forEach( this.#countUnits, this );
         this.#findActors();
+        this.#rewards = new Float32Array( 0 );
     }
 
     // FUNCTIONS //
@@ -189,7 +202,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         let gameId = generateUUID();
         let controller = new ServerController( function() {}, this.#settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
         let position = this.positions.length > 0 ? this.positions[ seed % this.positions.length ] : null;
-        controller.startGame( { ...this.#settings.getGameConfig(), gameId: gameId, seed: seed, rules: this.rules, position: position } );
+        controller.startGame( { ...this.#settings.getGameConfig(), gameId: gameId, seed: seed, position: position } );
         let unitIndexes = {};
         Object.keys( controller.game.units ).forEach( function( unitId, index ) { unitIndexes[ unitId ] = index; } );
         return {
@@ -198,6 +211,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
                 return new BatchPlayer( controller.game.players[ playerId ], index, controller.areAllHolesKnown( playerId ) );
             } ),
             unitIndexes: unitIndexes,
+            review: new RoundReview( controller.game ),
             roundsNumber: 0,
             needsMessages: !!controller.recorder || Object.keys( controller.bots ).length > 0
         };
@@ -215,7 +229,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
             for ( let player of game.players ) {
                 if ( !player.isPlaying() ) continue;
                 for ( let unitId in player.gamer.units ) {
-                    this.#actors.push( { player: player, unit: player.gamer.units[ unitId ] } );
+                    this.#actors.push( { game: game, player: player, unit: player.gamer.units[ unitId ] } );
                 }
             }
         }
@@ -231,12 +245,15 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
         } );
 
         this.#games.forEach( function( game, gameIndex ) {
+            game.review.start();
+
             // The messages are useful only to the computer players and to the recordings //
             if ( game.needsMessages ) {
                 game.controller.playNextRound();
             } else {
                 game.controller.game.playNextRound();
             }
+            game.review.complete();
             ++game.roundsNumber;
             this.#countUnits( game, gameIndex );
 
@@ -248,6 +265,10 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
                 this.#games[ gameIndex ] = this.#startGame( this.#nextSeed++ );
             }
         }, this );
+
+        // Judge what each unit has done. Its game may have just been replaced, but its review is still there //
+        let gameModule = this.#settings.module;
+        this.#rewards = Float32Array.from( this.#actors, function( { game, unit } ) { return gameModule.getReward( this.rewardName, unit, game.review ); }, this );
         this.#findActors();
     }
     getState() { // Gets the outcome of the last round, and what each unit knows before the next one //
@@ -255,10 +276,10 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
             outcomes: this.#outcomes,     // for each game
             results: this.#results,       // for each player of each game
             unitCounts: this.#unitCounts, // for each player of each game
+            rewards: this.#rewards,       // for each unit of the previous state
             gameIndexes: new Uint16Array( this.#actors.length ),   // for each unit
             playerIndexes: new Uint8Array( this.#actors.length ),  // for each unit
             unitIndexes: new Uint16Array( this.#actors.length ),   // for each unit. It never changes during a game
-            areTurning: new Uint8Array( this.#actors.length ),     // for each unit: 1 if it has spent the last round to turn, so it has neither attacked nor defended
             observations: new Uint8Array( this.#actors.length*this.observationSize )
         };
         let index = 0;
@@ -271,8 +292,7 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
                     state.gameIndexes[ index ] = gameIndex;
                     state.playerIndexes[ index ] = player.index;
                     state.unitIndexes[ index ] = game.unitIndexes[ unitId ];
-                    state.areTurning[ index ] = round.intents[ unitId ]?.denyReason === Intent.DenyReason.Turning ? 1 : 0;
-                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*this.observationSize, this.observationSize > GameBatch.OBSERVATION_SIZE );
+                    player.observe( player.gamer.units[ unitId ], round, friendlyTargets, state.observations, index*this.observationSize );
                     ++index;
                 }
             }, this );
@@ -286,8 +306,10 @@ class GameBatch { // Plays many games at the same time. As soon as one of them e
             observationSize: this.observationSize,
             actionsNumber: GameBatch.ACTIONS_NUMBER,
             maxRounds: this.maxRounds,
-            ...this.#settings.getTuning(),
-            rules: Rule.getFingerprint( this.rules )
+            reward: this.rewardName,
+            ...this.#settings.getGameConfig().tuning,
+            module: this.#settings.module.getDescription(),
+            rules: this.#settings.module.fingerprint
         };
     }
 }

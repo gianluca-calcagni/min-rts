@@ -7,6 +7,8 @@ import pytest
 
 from minrts.game_batch import OVER, PLAYING, STOPPED, GameBatch, GameBatchError
 
+from .conftest import NOBODY_MOVES
+
 OPTIONS = {"players": "External,External", "length": 5, "seed": 3}
 
 
@@ -35,6 +37,14 @@ def test_state_of_many_games(node):
     assert not (np.array([state.outcomes for state in states[1:20]]) == STOPPED).any()
 
 
+def test_rewards_belong_to_the_units_that_have_acted(node):
+    states = _play_randomly(30, games=5, workers=2, max_rounds=20, options=OPTIONS)
+    assert len(states[0].rewards) == 0
+    for state, next_state in zip(states, states[1:]):
+        assert next_state.rewards.shape == state.games.shape
+    assert any(next_state.rewards.any() for next_state in states)
+
+
 def test_same_seed_same_games(node):
     first, second = (_play_randomly(15, games=4, workers=2, options=OPTIONS) for _ in range(2))
     for state, other_state in zip(first, second):
@@ -54,14 +64,21 @@ def test_computer_players(node):
     assert any((state.outcomes == OVER).any() for state in states)
 
 
-def test_other_rules(node, tmp_path):
-    rules = tmp_path / "rules.js"
-    rules.write_text("const gameRules = [ new Sight( 'Two steps', () => 2 ), new Rule( 'Nobody moves', round => { for ( let id in round.intents ) round.intents[ id ].deniedBy( 'MovementBlock' ); } ) ];")
-    with GameBatch(1, options={**OPTIONS, "rules": rules}) as batch, GameBatch(1, options=OPTIONS) as normal_batch:
+def test_other_rules(node, write_module):
+    options = write_module("still", NOBODY_MOVES)
+    with GameBatch(1, options={**OPTIONS, **options}) as batch, GameBatch(1, options=OPTIONS) as normal_batch:
         assert batch.description["rules"] != normal_batch.description["rules"]
+        assert batch.description["module"]["name"] == "still"
         for _ in range(10):
             state = batch.step(np.ones(len(batch.state.games)))
         assert state.unit_counts.tolist() == [[1, 1]]
+
+
+def test_choose_a_reward(node):
+    with GameBatch(1, options={**OPTIONS, "seed": "3", "reward": "necessary"}) as batch:
+        assert batch.description["reward"] == "necessary"
+    with pytest.raises(GameBatchError):
+        GameBatch(1, options={**OPTIONS, "reward": "unknown"})
 
 
 def test_recordings(node, tmp_path):

@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — How To Play</title>
+        <link type="text/css" rel="stylesheet" href="../../styles/style.css" />
+        <link type="text/css" rel="stylesheet" href="../../styles/instructions.css" />
+    </head>
+    <body class="is-body instructions-body">
+
+        <header class="instructions-header">
+            <a href="../../index.html" class="instructions-back">← Back to game</a>
+            <h1>MIN RTS — How To Play</h1>
+        </header>
+
+        <main class="instructions-main">
+
+            <section>
+                <h2>The goal</h2>
+                <p>
+                    You control the <span class="instructions-friendly">light-blue</span> pieces.
+                    Capture every other piece on the map to win, including the neutral ones.
+                    Each piece has a small field of view: it can see the cells adjacent to it and the cells adjacent to those.
+                    Anything further is hidden in the fog of war — including enemies.
+                    Neutral pieces that you have already seen stay on the map as pale ghosts, but they may not be there anymore.
+                    When one of your pieces is captured out of sight, its ghost shows the colour of the captor for one round.
+                </p>
+                <p>
+                    The map is a torus. A piece that walks off one edge reappears on the opposite edge.
+                </p>
+                <p>
+                    Piece colours tell you who owns what. Your own pieces are always <strong>light blue</strong>.
+                    Other players are <strong>orange</strong> and (in three-player games) <strong>pink</strong>.
+                    <strong>Black</strong> pieces with a silver rim are neutral — they hold still and act as free units to capture.
+                    The game always shows you as light blue regardless of which seat you are actually sitting in.
+                </p>
+            </section>
+
+            <section>
+                <h2>Basic controls</h2>
+
+                <article class="instructions-step">
+                    <h3>1. Start a game</h3>
+                    <p>
+                        A game always runs on a server. To play on your own, the server is just another tab of your browser:
+                    </p>
+                    <ol class="instructions-nested-list">
+                        <li>Leave all the fields empty, and click on <strong>Play locally</strong></li>
+                        <li>The server opens in a new tab. Keep it open, because closing it ends its games. If nothing opens, allow the pop-ups of this page and try again</li>
+                        <li>Go back to the first tab: your game is ready</li>
+                    </ol>
+                    <p>
+                        To play on somebody else's server, write its address in the field <strong>Server</strong>: the button becomes <strong>Connect</strong>.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/connect.gif" alt="The player clicks on Play locally, the server opens in a second tab, and the player goes back to the first one" loading="lazy" />
+                        <figcaption>Starting a game in your own browser</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>2. Select pieces</h3>
+                    <p>
+                        Drag a selection box over your pieces with the left mouse button, or click on one of them. Your first piece is already selected when the game starts.
+                        Selected pieces have a white ring around them, and they glow more than the others.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/select-pieces.gif" alt="A selection box is dragged over all the pieces, which get a white ring. Then a single piece is clicked, and a smaller box selects the other three" loading="lazy" />
+                        <figcaption>Selecting pieces with a drag box</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>3. Give them a direction</h3>
+                    <p>
+                        Right-click anywhere on the map to set a target.
+                        A yellow arrow appears next to each selected piece, pointing toward the target.
+                        The pieces will move by one cell each round. Once there, they keep going in the same direction until you give them another order.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/set-direction.gif" alt="A right-click on a cell makes a yellow arrow appear on each selected piece, then the pieces move there" loading="lazy" />
+                        <figcaption>Right-clicking to set a direction</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>4. Start the clock</h3>
+                    <p>
+                        The game starts paused. Press the <strong>Play ▶</strong> button or the <kbd>P</kbd> key (<kbd>Space</kbd> works too) to let time flow.
+                        Press it again to pause. You can change orders at any time, paused or running.
+                    </p>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>5. Chase and capture</h3>
+                    <p>
+                        Right-click an enemy or neutral piece to chase it. Your selected pieces will pursue the target each round until it's captured. If they lose sight of it, they go where it was seen the last time.
+                        The yellow arrow next to each piece shows the direction it will step next; the target itself is not highlighted.
+                        When you step onto the cell of a piece that is not yours, and it doesn't move away, that piece is captured and switches to your side.
+                    </p>
+                    <p>
+                        <strong>Attack with at least two pieces</strong>: select them all, then right-click the same target. A single enemy can stop one attacker, by attacking it back, but the other one still captures. If the target has defenders, bring more attackers than them.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/capture-enemy.gif" alt="A light-blue piece follows an orange one that runs away, reaches it, and turns it light blue" loading="lazy" />
+                        <figcaption>Capturing an enemy piece</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>6. Read the signs</h3>
+                    <p>
+                        Yellow always means what a piece is <em>about to do</em>. You can see it for your own pieces only.
+                        After each round, fainter signs show what each piece has <em>just done</em>:
+                    </p>
+                    <ul class="instructions-nested-list">
+                        <li><strong>Trail of light</strong>: it moved, and the trail starts from where it was</li>
+                        <li><strong>Green arc</strong>: it captured the piece on that side. If the arc is dimmer, it defended a friend instead</li>
+                        <li><strong>Small grey wall</strong>: it was stopped on that side</li>
+                        <li><strong>Thin ring</strong>: it has just changed owner. The ring has the colour of the previous one, and it is dark if the piece was neutral</li>
+                    </ul>
+                    <p>
+                        The signs of your own pieces fade after about a second, to leave room for their next orders. The others stay until the next round.
+                        The page <a href="events.html">Event Taxonomy</a> shows everything that can happen, one picture at a time.
+                    </p>
+                </article>
+            </section>
+
+            <section>
+                <h2>Strategy and tactics</h2>
+
+                <article class="instructions-step">
+                    <h3>Defend a friendly unit</h3>
+                    <p>
+                        Sometimes an enemy is chasing one of your pieces, and you have another piece nearby. You can send that second piece to move onto your hunted piece's cell.
+                        When two of your pieces try to occupy the same cell, they collide — but instead of one being lost, they both stay put.
+                        This blocks the enemy's capture attempt and keeps both your pieces alive.
+                        So a piece that steps onto a nearby friend, on purpose, protects it from being captured.
+                    </p>
+                    <p>
+                        This mechanic is called <em>defending</em>. To defend a piece:
+                    </p>
+                    <ol class="instructions-nested-list">
+                        <li>Select a friendly piece that's safe</li>
+                        <li>Right-click on the friendly piece you want to defend (the one being chased)</li>
+                        <li>Your selected piece will march toward it each round</li>
+                        <li>As soon as it's next to the hunted piece, it steps into it at each round, and it blocks one attacker</li>
+                        <li>Against more attackers you need more defenders: a piece is captured only if its attackers are <strong>more</strong> than its defenders. The attackers of two different players don't add up, they hinder each other</li>
+                    </ol>
+                    <p>
+                        Defending is your main counter to enemy capture attempts. A piece with a defender is much harder to catch because you need to either:
+                    </p>
+                    <ul class="instructions-nested-list">
+                        <li>Attack the hunted piece before the defender arrives</li>
+                        <li>Attack it with more pieces than its defenders</li>
+                        <li>Attack the defender too: if it's captured, it doesn't defend anymore</li>
+                        <li>Find a different target</li>
+                    </ul>
+                    <p>
+                        Defending is especially powerful in walls and defensive formations, where your pieces are clustered together and can quickly support each other.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/hold-defend.gif" alt="An orange piece attacks a light-blue one many times, but a second light-blue piece defends it" loading="lazy" />
+                        <figcaption>A friendly piece defending another piece from enemy capture</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>Build two walls to partition the map</h3>
+                    <p>
+                        A "wall" is a line of pieces — either moving together in formation or standing on hold — without any gap that your opponent can slip through.
+                        A wall is closed when it goes all the way around the map and meets itself on the other side. Your opponent cannot get around a closed wall: the only way through is to capture some of its pieces.
+                    </p>
+                    <p>
+                        A single wall never divides the map: since the edges wrap around, your opponent can always reach the other side of the wall by going the opposite way.
+                        It takes <strong>two closed walls</strong> to divide the map into two regions.
+                    </p>
+                    <p>
+                        To partition the map:
+                    </p>
+                    <ol class="instructions-nested-list">
+                        <li>Line up your pieces in a zigzag from one edge of the map to the opposite one, with a piece on each row. On the default map, that takes 17 pieces. A straight row doesn't work: when it wraps around, it comes back on a different row, so it leaves a gap</li>
+                        <li>Build a second wall next to the first one</li>
+                        <li>Select one of the walls and make it march away from the other: a closed wall stays closed while all its pieces march in the same direction</li>
+                        <li>Put it on hold when the region between the two walls is large enough</li>
+                    </ol>
+                    <p>
+                        Once both walls are established, your opponent is confined to one side of them, and can't reach the neutral pieces on the other side.
+                        Meanwhile, that region is all yours. Keep some spare pieces behind the walls, to defend whichever piece is under attack.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/wall-partition.gif" alt="Two vertical walls of light-blue pieces cross the map. One marches away from the other and captures two neutral pieces, while the orange pieces are confined outside" loading="lazy" />
+                        <figcaption>Two closed walls dividing the map into two regions</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>Pincer walls: crushing from two sides</h3>
+                    <p>
+                        The most devastating wall strategy is the "pincer": two closed walls marching in opposite directions, squeezing your opponent into an ever-smaller area.
+                    </p>
+                    <p>
+                        Here's how it works:
+                    </p>
+                    <ol class="instructions-nested-list">
+                        <li>Partition the map with two closed walls, so that your opponent is trapped between them</li>
+                        <li>Make one wall march <strong>east</strong>, and the other one <strong>west</strong>, towards your opponent</li>
+                        <li>Both walls advance each round, pressing inward from opposite sides</li>
+                        <li>Your opponent must fight or retreat into an even smaller space, until the two walls meet</li>
+                    </ol>
+                    <p>
+                        A pincer is extremely strong because:
+                    </p>
+                    <ul class="instructions-nested-list">
+                        <li>Your opponent cannot escape — both walls are moving toward them simultaneously</li>
+                        <li>Your opponent must split their forces to defend against both walls, weakening both defenses</li>
+                        <li>The area available to your opponent shrinks every round, so eventually they're crushed</li>
+                    </ul>
+                    <p>
+                        To defend against a pincer: recognize it early, punch through one of the walls before the pincer closes, and move your forces to the other side of it. A single gap is enough to escape. Timing is critical — the longer you wait, the harder it becomes.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/pincer-walls.gif" alt="Two vertical walls of light-blue pieces march towards each other, and capture all the orange pieces between them" loading="lazy" />
+                        <figcaption>Two walls advancing from opposite sides to crush a trapped opponent</figcaption>
+                    </figure>
+                </article>
+
+                <article class="instructions-step">
+                    <h3>Coalition play in three-player games</h3>
+                    <p>
+                        In a three-player game, you're not just fighting two enemies — you can ally with one to crush the other.
+                    </p>
+                    <p>
+                        The key insight: it takes two closed walls to partition the map, and two players can build one each. For example:
+                    </p>
+                    <ol class="instructions-nested-list">
+                        <li>You build a closed wall on one side of Player C</li>
+                        <li>Player B builds another closed wall on the opposite side</li>
+                        <li>Together, your walls box in Player C</li>
+                        <li>You and Player B both gain access to Player C's territory, giving you both an advantage</li>
+                    </ol>
+                    <p>
+                        However, coalitions are unstable. Once Player C is weakened:
+                    </p>
+                    <ul class="instructions-nested-list">
+                        <li>You and Player B become direct rivals for the remaining territory and units</li>
+                        <li>One of you will betray the other to grab advantage</li>
+                        <li>The wall that protected your coalition can now be used against your former ally</li>
+                    </ul>
+                    <p>
+                        Smart players in three-player games form temporary alliances, constantly testing each other for weakness, and switch allegiances as the board state shifts.
+                        Betrayal is not a bug — it's the entire point of coalition play.
+                    </p>
+                    <figure class="instructions-gif">
+                        <img src="images/coalition-play.gif" alt="A light-blue wall and an orange wall trap the pink pieces between them, then the light-blue wall captures the orange one" loading="lazy" />
+                        <figcaption>Two players boxing in a third, before turning on each other</figcaption>
+                    </figure>
+                </article>
+
+            </section>
+
+            <section>
+                <h2>Advanced controls</h2>
+                <ul class="instructions-list">
+                    <li>
+                        <strong>Right-click a friendly piece</strong> instead of a cell: your selected pieces will follow it, even as it moves.
+                    </li>
+                    <li>
+                        <strong>Your pieces never block each other</strong>: when many of them need the same free cell, the one closest to its target goes first. The others take another route if it is just as short, otherwise they wait and show no arrow.
+                    </li>
+                    <li>
+                        <strong>Your pieces attack together</strong>: all those next to the same enemy step onto it at once, while a piece right behind an attacker defends it. If the target moves away, though, the attackers collide on the empty cell and lose that round. To catch a piece that keeps running, cut it off from another side.
+                    </li>
+                    <li>
+                        <strong>Hold <kbd>Ctrl</kbd> and click</strong> a piece to add or remove it from the current selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects every piece you own. On a Mac, use <kbd>Cmd</kbd> instead. <kbd>Esc</kbd>, or a click on an empty cell, clears the selection.
+                    </li>
+                    <li>
+                        <strong><kbd>↑</kbd> or <kbd>↓</kbd></strong> puts every selected piece on <em>hold</em> (no arrow, stays put).
+                    </li>
+                    <li>
+                        <strong><kbd>←</kbd> or <kbd>→</kbd></strong> rotates the direction of every selected piece. If all selected pieces are currently on hold, the arrow keys set them all marching in one uniform direction (north-west for <kbd>←</kbd>, north-east for <kbd>→</kbd>).
+                    </li>
+                    <li>
+                        <strong><kbd>H</kbd></strong> plays one round only — useful while paused.
+                    </li>
+                    <li>
+                        <strong>Refresh the page</strong> whenever you like: the game resumes where you left it, on pause, as long as the server is running. The <strong>New game</strong> button starts again on the same server, and the back button of the browser returns to the previous game.
+                    </li>
+                    <li>
+                        <strong>Playing with other people</strong>: each round starts when everybody is ready. If you give up, click on <strong>Resign</strong>: a computer player takes your place, so that the others can go on.
+                    </li>
+                    <li>
+                        When an action can't be carried out (two pieces want the same cell, path is blocked, target moved out of reach), the piece bumps towards its target and stays in place for that round. A piece that captures or defends the next cell does the same.
+                    </li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Options of the game</h2>
+                <p>
+                    The options are in the tab of the server: change them there, then click on <strong>New game</strong> in this tab. If you play on somebody else's server, then the options are up to its host.
+                </p>
+                <table class="instructions-table">
+                    <thead>
+                        <tr><th>Option</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><code>module</code></td><td>Which version of the game to play. This page describes the one called <code>standard</code>. The button <strong>Open module</strong> of that tab lists them all, and each one can add its own options to this table.</td></tr>
+                        <tr><td><code>players</code></td><td>Who plays. <code>Human</code> is a person: choose two of them to play against a friend, and open the game in two tabs. <code>External</code> is another program, such as a trained AI. All the others are played by the server: <code>Trained</code> does what a neural network has learnt, while the rest follow simple rules.</td></tr>
+                        <tr><td><code>names</code></td><td>Names of the players in the recordings, in the same order. Each person can choose a different one when connecting.</td></tr>
+                        <tr><td><code>shape</code>, <code>length</code></td><td>Shape and size of the map. A hexagon has room for three players, the other shapes for two.</td></tr>
+                        <tr><td><code>dof</code></td><td>Degrees of freedom — higher values leave fewer holes in the map.</td></tr>
+                        <tr><td><code>pattern</code></td><td>How neutral pieces are scattered. <code>Kaleido</code> has the same symmetric layout as <code>Snowflake</code>, plus a random symmetric hole pattern carved out of the map.</td></tr>
+                        <tr><td><code>carvings</code></td><td>How many times <code>Kaleido</code> carves its holes. The higher it is, the more the map looks like a set of rooms joined by narrow passages.</td></tr>
+                        <tr><td><code>unknownHoles</code></td><td>The holes are hidden in the fog until one of your pieces sees them.</td></tr>
+                        <tr><td><code>majority</code></td><td>A piece is captured if its attackers are more than its defenders. If you turn it off, a single defender stops any number of attackers.</td></tr>
+                        <tr><td><code>mirroredViews</code></td><td>Each player may see the map mirrored, by chance.</td></tr>
+                        <tr><td><code>seed</code></td><td>The same seed and options always give the same map, pieces and opponents.</td></tr>
+                        <tr><td><code>speed</code></td><td>Milliseconds per round. If set, the game starts running automatically.</td></tr>
+                        <tr><td><code>cheats</code></td><td>Remove the fog, show what the enemies are about to do, or prevent any capture. You can also change them during a game.</td></tr>
+                        <tr><td><code>record</code></td><td>The server saves the game into a <code>.jsonl</code> file when it ends. Click on <strong>Replay</strong> to watch it again, or open the file with <a href="../../replay.html">replay.html</a>.</td></tr>
+                    </tbody>
+                </table>
+                <p>
+                    The other options of that tab are for whoever hosts games for other people.
+                    Add <code>showCoords=true</code> to the address of this game to see the local coordinates inside every cell.
+                </p>
+            </section>
+
+        </main>
+
+        <footer class="instructions-footer">
+            <a href="../../index.html">← Back to game</a>
+            <p>
+                MIN-RTS is free software, released under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL v3</a> license, without any warranty. Copyright © 2026 Gianluca Calcagni. <a href="https://github.com/gianluca-calcagni/min-rts">Source code</a>
+            </p>
+        </footer>
+
+    </body>
+</html>

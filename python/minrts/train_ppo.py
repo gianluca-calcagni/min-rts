@@ -1,22 +1,21 @@
 """
 PPO training for MIN-RTS, in self-play: one network controls all the units of all the players.
 
-The games are played by the JS engine (see game_batch.py), so the rules are those of
-src/server/rules.js, or those of any other file chosen with the option "rules".
+The games are played by the JS engine (see game_batch.py), so the rules are those of the
+module chosen with the option "module", or those of the standard game.
 
 Usage (from the folder python/):
     python -m minrts.train_ppo --epochs 250 --output recordings/baseline
-    python -m minrts.train_ppo --output recordings/weak-defence rules=weakDefence.js
+    python -m minrts.train_ppo --output recordings/facing module=facing
 
 The arguments without dashes are the options of the server (see README.md). The folder of
-the results contains the model, the metrics, a copy of the rules, some games of the final
+the results contains the model, the metrics, a copy of the modules, some games of the final
 model, and one folder for each checkpoint, with the model and a game of that moment.
 """
 
 import argparse
 import json
 import os
-import shutil
 import time
 
 import numpy as np
@@ -26,6 +25,7 @@ import torch.nn.functional as F
 
 from . import REPOSITORY
 from .game_batch import OVER, PLAYING, VICTORY, GameBatch
+from .modules import copy_modules
 from .policy import ActorCritic
 from .rollout import Experience, collect
 
@@ -92,11 +92,10 @@ def train(output: str, options: dict, epochs: int, games: int, workers: int, rou
     os.makedirs(output, exist_ok=True)
     options = {"players": DEFAULT_PLAYERS, "seed": 1, **options}
     evaluation_options = {**options, "seed": 90_000_000}  # never seen during the training
-    default_rules = os.path.join(REPOSITORY, "src", "server", "rules.js")
-    rules, own_rules = options.get("rules", default_rules), os.path.abspath(os.path.join(output, "rules.js"))
-    if os.path.abspath(rules) != own_rules:
-        shutil.copyfile(rules, own_rules)  # whoever edits the original file does not disturb the training
-    options["rules"] = evaluation_options["rules"] = own_rules
+    modules = os.path.abspath(os.path.join(output, "modules"))
+    copy_modules(options.get("modules", os.path.join(REPOSITORY, "modules")), modules)
+    published_options = {name: value for name, value in options.items() if name != "modules"}  # no local path
+    options["modules"] = evaluation_options["modules"] = modules
 
     torch.set_num_threads(1)  # the network is so small that many threads only wait for each other
     torch.manual_seed(int(options["seed"]))
@@ -125,7 +124,7 @@ def train(output: str, options: dict, epochs: int, games: int, workers: int, rou
             # Whatever happens, nothing is lost
             torch.save(model.state_dict(), os.path.join(output, "ppo_model.pt"))
             with open(os.path.join(output, "metrics.json"), "w", encoding="utf-8") as file:
-                json.dump({"options": options, "games": batch.description, "epochs": log}, file, indent=2)
+                json.dump({"options": published_options, "games": batch.description, "epochs": log}, file, indent=2)
     for index in range(final_games):
         record_game(model.act, os.path.join(output, "final-games"), max_rounds,
                     {**evaluation_options, "seed": evaluation_options["seed"] + 1 + index})
@@ -155,7 +154,8 @@ def main():
     args["options"] = dict(option.split("=", 1) for option in args["options"])
     train(**args)
     print(f"The results are in {args['output']}. To play against this model in the browser, "
-          f"run: python -m minrts.export_model {os.path.join(args['output'], 'ppo_model.pt')}")
+          f"run: python -m minrts.export_model {os.path.join(args['output'], 'ppo_model.pt')} "
+          f"--module {args['options'].get('module', 'standard')}")
 
 
 if __name__ == "__main__":

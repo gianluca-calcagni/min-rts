@@ -1,14 +1,19 @@
 """Tests for minrts.observation: what a unit knows must be the same on the two sides."""
 
-import os
 import zlib
 
 import pytest
 
-from minrts import REPOSITORY
 from minrts.connection import Seat
 from minrts.game_batch import GameBatch
 from minrts.observation import Observer
+
+
+# A sight that depends on what each unit has just done
+_WATCHER = """GameModule.define( "NAME", function() { return { base: "BASE", getRules: function( baseRules ) { return [
+    new Sight( "Watcher", ( unit, intent ) => !intent ? 2 : intent.action === Intent.Action.Hold ? 3 : 1 ),
+    ...baseRules.filter( rule => rule instanceof Rule )
+]; } }; } );"""
 
 
 def _choose(observations) -> list:
@@ -23,20 +28,15 @@ def _choose(observations) -> list:
     "length=4 shape=Rhombus dof=Five mirroredViews=true",
     "length=3 shape=Square",
     "length=4 cheats=NoFogOfWar",
-    "length=5 rules=watcher.js",
-    "length=4 front=3 turn=1 mirroredViews=true",
-    "length=4 front=1 dof=Four rules=watcher.js",
+    "length=5 module=watcher",
+    "length=4 module=facing front=3 turn=1 mirroredViews=true",
+    "length=4 module=facing-watcher front=1 dof=Four",
 ])
-def test_same_observations_as_the_training(start_server, tmp_path, line):
-    # A sight that depends on what each unit has just done
-    with open(os.path.join(REPOSITORY, "src", "server", "rules.js"), encoding="utf-8") as file:
-        rules = file.read()
-    assert "return 2;" in rules
-    rules_path = tmp_path / "watcher.js"
-    rules_path.write_text(rules.replace("return 2;", "return !intent ? 2 : intent.action === Intent.Action.Hold ? 3 : 1;")
-                          .replace('"Two steps", function()', '"Watcher", function( unit, intent )'), encoding="utf-8")
-    line = line.replace("watcher.js", str(rules_path))
-    options = {**dict(option.split("=") for option in line.split()), "players": "External,External", "seed": 11}
+def test_same_observations_as_the_training(start_server, write_module, line):
+    for name, base in [("watcher", "standard"), ("facing-watcher", "facing")]:
+        modules = write_module(name, _WATCHER.replace("NAME", name).replace("BASE", base))["modules"]
+    options = {**dict(option.split("=") for option in line.split()), "modules": modules,
+               "players": "External,External", "seed": 11}
     address = start_server(*(f"{name}={value}" for name, value in options.items()))
     first_seat = Seat(address)
     seats = [first_seat, Seat(address, game_id=first_seat.game_id)]
@@ -48,9 +48,7 @@ def test_same_observations_as_the_training(start_server, tmp_path, line):
                 break
             for player, (seat, observer) in enumerate(zip(seats, observers)):
                 units = [unit for unit in seat.state["visibleUnits"] if unit["isFriendly"]]
-                # Without the option "front", the training does not send the directions
-                size = batch.description["observationSize"]
-                observations = [observer.observe(unit)[:size] for unit in units]
+                observations = [observer.observe(unit) for unit in units]
                 expected = batch.state.observations[batch.state.players == player].tolist()
                 assert sorted(observations) == sorted(expected)
                 compared += len(units)

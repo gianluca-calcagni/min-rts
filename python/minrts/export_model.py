@@ -3,7 +3,7 @@ Exports a trained model to the JS side, where it plays as a player of type "Trai
 The servers need neither Python nor PyTorch to play with it, and this script does not need PyTorch.
 
 Usage (from the folder python/):
-    python -m minrts.export_model ppo_model.pt      # it writes ../src/server/trainedModel.js
+    python -m minrts.export_model ../modules/standard/ppo_model.pt    # it writes ../modules/standard/model.js
 
 The file .pt is an archive: "data.pkl" describes the tensors, and each file "data/<key>"
 contains the numbers of one of them (little-endian float32).
@@ -71,7 +71,8 @@ def read_tensors(model_file: str) -> dict:
 
 
 def export_model(model_file: str, script_file: str):
-    """Write the script with the model."""
+    """Write the script with the model. Its folder is the one of the module."""
+    module_name = os.path.basename(os.path.dirname(os.path.abspath(script_file)))
     tensors = read_tensors(model_file)
     lines = []
     for layer in _LAYERS:
@@ -81,17 +82,17 @@ def export_model(model_file: str, script_file: str):
                      f'weights: "{base64.b64encode(weights).decode()}", '
                      f'biases: "{base64.b64encode(biases).decode()}" }}')
     with open(script_file, "w", encoding="utf-8") as script:
-        script.write(_HEADER + "const trainedModel = Object.freeze( [\n" + ",\n".join(lines) + "\n] );\n")
+        script.write(_HEADER + f'GameModule.setModel( "{module_name}", [\n' + ",\n".join(lines) + "\n] );\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Export a trained model to the JS side")
     parser.add_argument("model", help="file of a model trained by train_ppo.py")
-    parser.add_argument("--output", default=os.path.join(REPOSITORY, "src", "server", "trainedModel.js"),
-                        help="script to write (trainedModel.js of this repository by default)")
+    parser.add_argument("--module", default="standard", help="module whose players use this model")
     args = parser.parse_args()
-    export_model(args.model, args.output)
-    print(f"Model exported to {args.output}")
+    script_file = os.path.join(REPOSITORY, "modules", args.module, "model.js")
+    export_model(args.model, script_file)
+    print(f"Model exported to {script_file}")
 
 
 if __name__ == "__main__":

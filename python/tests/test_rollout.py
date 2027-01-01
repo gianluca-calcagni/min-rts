@@ -2,40 +2,20 @@
 
 import numpy as np
 
-from minrts.game_batch import DEFEAT, OVER, PLAYING, VICTORY, BatchState, GameBatch
-from minrts.rollout import (CAPTURE_REWARD, RESULT_REWARD, TEAM_REWARD, collect, get_advantages,
-                            get_next_rows, get_rewards)
+from minrts.game_batch import OVER, PLAYING, BatchState, GameBatch
+from minrts.rollout import collect, get_advantages, get_next_rows
 
 
-def _create_state(outcomes, results, unit_counts, units):
+def _create_state(outcomes, units):
     """The units are a list of (game, player, unit)."""
     games, players, indexes = np.array(units).T
-    return BatchState(np.array(outcomes), np.array(results), np.array(unit_counts), games, players, indexes,
-                      np.zeros(len(units), dtype="u1"), np.zeros((len(units), 140), dtype="u1"))
+    return BatchState(np.array(outcomes), None, None, games, players, indexes, None, None)
 
 
 # Two games with two players. The first game goes on, and the unit 5 captures the unit 7.
 # In the second game, the player 1 loses its only unit
-_STATE = _create_state([PLAYING, PLAYING], [[0, 0], [0, 0]], [[1, 2], [1, 1]],
-                       [(0, 0, 5), (0, 1, 6), (0, 1, 7), (1, 0, 5), (1, 1, 6)])
-_NEXT_STATE = _create_state([PLAYING, OVER], [[0, 0], [VICTORY, DEFEAT]], [[2, 1], [2, 0]],
-                            [(0, 0, 5), (0, 0, 7), (0, 1, 6), (1, 0, 5), (1, 1, 6)])
-_ACTIONS = np.array([3, 3, 0, 3, 0])
-_STATE.observations[0, 7 * 3 + 2] = 1       # the unit 5 sees an enemy in the direction 3...
-_NEXT_STATE.observations[0, 7 * 3 + 1] = 1  # ... which has become a friend
-
-
-def test_rewards_of_the_team_and_of_the_units():
-    rewards = get_rewards(_STATE, _ACTIONS, _NEXT_STATE, get_next_rows(_STATE, _NEXT_STATE))
-    team, result = 2 * TEAM_REWARD, RESULT_REWARD
-    np.testing.assert_allclose(rewards, [team + CAPTURE_REWARD, -team, -team - CAPTURE_REWARD, team + result, -team - result])
-
-
-def test_no_reward_for_turning_towards_a_captured_unit():
-    # Another unit has captured the enemy, while the unit 5 was only turning towards it
-    turning = np.array([1, 0, 0, 0, 0])
-    rewards = get_rewards(_STATE, _ACTIONS, _NEXT_STATE._replace(turning=turning), get_next_rows(_STATE, _NEXT_STATE))
-    np.testing.assert_allclose(rewards[0], 2 * TEAM_REWARD)
+_STATE = _create_state([PLAYING, PLAYING], [(0, 0, 5), (0, 1, 6), (0, 1, 7), (1, 0, 5), (1, 1, 6)])
+_NEXT_STATE = _create_state([PLAYING, OVER], [(0, 0, 5), (0, 0, 7), (0, 1, 6), (1, 0, 5), (1, 1, 6)])
 
 
 def test_sequence_of_each_unit():

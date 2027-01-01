@@ -43,6 +43,9 @@ class Recording { // A recorded game: its start, and all its rounds. The coordin
     get config() { // Gets the options of the game //
         return this.header.config;
     }
+    get module() { // Gets the description of the module, or undefined if the recording is older than the modules //
+        return this.header.module;
+    }
     get players() { // Gets the list of all the players //
         return this.header.players;
     }
@@ -333,7 +336,7 @@ class ReplayViewer { // Shows a recording on the board //
             piecesByCell[ this.getLocalCellId( unit.x, unit.y ) ] = {
                 unitId: unit.id,
                 faction: this.recording.getFaction( unit.playerId, this.player ),
-                direction: this.getLocalDirection( unit.direction ) || null,
+                properties: getLocalProperties( unit.properties || {}, this.recording.module?.unitProperties || {}, this.player ),
                 isOrderKnown: isOrderKnown,
                 nextDirection: isOrderKnown ? this.getLocalDirection( nextDirections[ unit.id ] ) : null,
                 event: event
@@ -393,10 +396,7 @@ class ReplayViewer { // Shows a recording on the board //
                 if ( view.isAnimated ) playEventAnimation( ghost.event.eventType, null, ghost.faction, Faction.Self, unitElement, stepElement );
             }
         } else {
-            unitElement.removeAttribute( "data-label" );
-            unitElement.removeAttribute( "data-unit-id" );
-            unitElement.className = "";
-            stepElement.className = "";
+            clearPiece( unitElement, stepElement );
         }
     }
     renderPiece( piece, isAnimated, positionElement, unitElement, stepElement ) { // Shows one unit, its arrow, and what has just happened to it //
@@ -406,7 +406,7 @@ class ReplayViewer { // Shows a recording on the board //
         unitElement.classList.remove( "is-ghost" );
         unitElement.classList.add( "is-piece" );
         setFactionClass( unitElement, piece.faction );
-        setFacing( unitElement, piece.direction );
+        setProperties( unitElement, piece.properties );
         setArrow( stepElement, piece.nextDirection );
         if ( piece.event ) {
             let previousPlayerId = piece.event.previousPlayerId;
@@ -439,6 +439,7 @@ class ReplayViewer { // Shows a recording on the board //
 /* WINDOW */
 
 window.onload = function() {
+    const titleElement             = document.getElementById( "titleElement" );
     const boardElement             = document.getElementById( "boardElement" );
     const statsElement             = document.getElementById( "statsElement" );
     const timeElement              = document.getElementById( "timeElement" );
@@ -471,6 +472,8 @@ window.onload = function() {
             return;
         }
         showNotice( "" );
+        wearModule( recording.module );
+        document.title = titleElement.textContent = ( recording.module?.title || "MIN RTS" ) + " — Replay";
         viewer.show( recording );
         perspectiveElement.length = 1; // the first choice is for all the players
         recording.players.forEach( function( player ) {

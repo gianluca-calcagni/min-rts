@@ -44,24 +44,32 @@ class TabArchive { // Keeps the recordings in the memory of this page. Each of t
 class SettingsPanel { // The fields of all the options. Changing any of them is the same as writing the command "set" //
     // INSTANCE PROPERTIES //
     server;      // the GameServer that has these options
+    #element;    // the element that contains the fields
     #execute;    // function that executes a command
+    #module;     // the GameModule whose options are shown
     #fields = {}; // map: name of the option → list of the elements that show its value
 
     // CONSTRUCTOR //
     constructor( element, server, execute ) {
         console.assert( element && server && execute, "Null argument found on constructor", element, server, execute );
+        this.#element = element;
         this.server = server;
         this.#execute = execute;
-        for ( let name in GameSettings.Option ) {
-            element.append( this.#createRow( name ) );
-        }
         this.refresh();
     }
 
     // METHODS //
+    #createRows() { // Creates the rows of all the options, which depend on the module //
+        this.#module = this.server.settings.module;
+        this.#fields = {};
+        this.#element.querySelectorAll( "fieldset" ).forEach( function( rowElement ) { rowElement.remove(); } );
+        for ( let name in this.server.settings.options ) {
+            this.#element.append( this.#createRow( name ) );
+        }
+    }
     #createRow( name ) { // Creates the label and the fields of an option //
         let panel = this;
-        let option = GameSettings.Option[ name ];
+        let option = this.server.settings.options[ name ];
         let rowElement = document.createElement( "fieldset" );
         let labelElement = document.createElement( "legend" );
         labelElement.textContent = name;
@@ -120,7 +128,7 @@ class SettingsPanel { // The fields of all the options. Changing any of them is 
     #getText( name ) { // Gets the value written in the fields of an option //
         console.assert( name, "Null argument found on method", this, name );
         let fields = this.#fields[ name ];
-        if ( GameSettings.Option[ name ].kind === GameSettings.Kind.Toggle ) return String( fields[ 0 ].checked );
+        if ( this.server.settings.options[ name ].kind === GameSettings.Kind.Toggle ) return String( fields[ 0 ].checked );
         return fields.filter( function( fieldElement ) {
             return fieldElement.type !== "checkbox" || fieldElement.checked;
         } ).map( function( fieldElement ) {
@@ -128,9 +136,10 @@ class SettingsPanel { // The fields of all the options. Changing any of them is 
         } ).filter( function( text ) { return text !== ""; } ).join( "," );
     }
     refresh( isForced = false ) { // Shows the current values. The field where the host is writing is left alone, unless this is forced //
+        if ( this.#module !== this.server.settings.module ) this.#createRows();
         for ( let name in this.#fields ) {
             let settings = this.server.settings;
-            let isToggle = GameSettings.Option[ name ].kind === GameSettings.Kind.Toggle;
+            let isToggle = settings.options[ name ].kind === GameSettings.Kind.Toggle;
             let values = settings.getList( name );
             this.#fields[ name ].forEach( function( fieldElement, index, fields ) {
                 if ( fieldElement.type === "checkbox" ) {
@@ -240,7 +249,91 @@ class GamesPanel { // The table of all the games. Its buttons are the same as wr
     }
 }
 
+class ModulesPanel { // The list of the modules, with what there is to know before opening one of them. Opening it is the same as writing the command "set module" //
+    // INSTANCE PROPERTIES //
+    server;    // the GameServer
+    #element;  // the dialog
+    #execute;  // function that executes a command
+
+    // CONSTRUCTOR //
+    constructor( element, server, execute ) {
+        console.assert( element && server && execute, "Null argument found on constructor", element, server, execute );
+        this.#element = element;
+        this.server = server;
+        this.#execute = execute;
+    }
+
+    // METHODS //
+    open() { // Shows the list //
+        let closeElement = document.createElement( "input" );
+        closeElement.type = "button";
+        closeElement.value = "Close";
+        closeElement.addEventListener( "click", this.#element.close.bind( this.#element ) );
+        this.#element.replaceChildren( ...GameModule.getNames().map( this.#createItem, this ), closeElement );
+        this.#element.showModal();
+    }
+    #createItem( name ) { // Creates the description of a module //
+        console.assert( name, "Null argument found on method", this, name );
+        let panel = this;
+        let itemElement = document.createElement( "article" );
+        let titleElement = document.createElement( "h3" );
+        let descriptionElement = document.createElement( "p" );
+        itemElement.append( titleElement, descriptionElement );
+        titleElement.textContent = name;
+        let gameModule;
+        try {
+            gameModule = GameModule.get( name );
+        } catch ( e ) {
+            descriptionElement.textContent = e.message;
+            return itemElement;
+        }
+        titleElement.textContent = gameModule.title;
+        descriptionElement.textContent = gameModule.description;
+
+        // Links to its pages //
+        function createLink( text, url ) {
+            let rowElement = document.createElement( "li" );
+            let linkElement = document.createElement( "a" );
+            linkElement.href = url;
+            linkElement.target = "_blank";
+            linkElement.textContent = text;
+            rowElement.append( linkElement );
+            return rowElement;
+        }
+        let linksElement = document.createElement( "ul" );
+        if ( gameModule.instructions ) linksElement.append( createLink( "How to play", "modules/" + gameModule.instructions ) );
+        linksElement.append( ...gameModule.recordings.map( function( recording ) {
+            return createLink( "Watch: " + recording.title, "replay.html" + getSearch( { file: "modules/" + name + "/" + recording.file } ) );
+        } ) );
+
+        // Button that opens it //
+        let isOpen = ( this.server.settings.module === gameModule );
+        let buttonElement = document.createElement( "input" );
+        buttonElement.type = "button";
+        buttonElement.value = isOpen ? "Already open" : "Open";
+        buttonElement.title = "Play the next games with this module";
+        buttonElement.disabled = isOpen;
+        buttonElement.addEventListener( "click", function() {
+            panel.#execute( ServerTerminal.Command.Set + " module=" + name );
+            panel.#element.close();
+        } );
+        itemElement.append( linksElement, buttonElement );
+        return itemElement;
+    }
+}
+
 // FUNCTIONS //
+
+function loadScript( path ) { // Loads one more script. It gets a promise: false if there is no such file //
+    console.assert( path, "Null argument found on function", path );
+    return new Promise( function( resolve ) {
+        let scriptElement = document.createElement( "script" );
+        scriptElement.src = path;
+        scriptElement.addEventListener( "load", function() { resolve( true ); } );
+        scriptElement.addEventListener( "error", function() { resolve( false ); } );
+        document.head.append( scriptElement );
+    } );
+}
 
 function getLocalURL( pageName, gameId ) { // Gets the URL of a page that opens a game of this browser, either to play it or to watch it again //
     console.assert( pageName, "Null argument found on function", pageName );
@@ -254,8 +347,8 @@ window.onload = function() {
     const commandFormElement   = document.getElementById( "commandFormElement" );
     const commandElement       = document.getElementById( "commandElement" );
     const prepareButtonElement = document.getElementById( "prepareButtonElement" );
-    const rulesButtonElement   = document.getElementById( "rulesButtonElement" );
-    const rulesFileElement     = document.getElementById( "rulesFileElement" );
+    const moduleButtonElement  = document.getElementById( "moduleButtonElement" );
+    const reloadButtonElement  = document.getElementById( "reloadButtonElement" );
     const noGamesElement       = document.getElementById( "noGamesElement" );
     const recordingsElement    = document.getElementById( "recordingsElement" );
 
@@ -279,6 +372,15 @@ window.onload = function() {
         }
     }
 
+    function loadModules( search = "" ) { // Loads the file module.js of each module. It gets a promise //
+        /* The argument is added to the URLs, so that the browser reads the files again */
+        return Promise.all( moduleNames.map( function( name ) {
+            return loadScript( "modules/" + name + "/module.js" + search ).then( function( isLoaded ) {
+                if ( !isLoaded ) print( "There is no file modules/" + name + "/module.js, although modules/modules.js mentions it." );
+            } );
+        } ) );
+    }
+
     function startServer() { // Accepts the players, until this page is closed //
         const server = new GameServer( getInitialSettings(), function( text ) {
             print( new Date().toLocaleTimeString() + "  " + text );
@@ -292,6 +394,7 @@ window.onload = function() {
         }
 
         const settingsPanel = new SettingsPanel( document.getElementById( "settingsElement" ), server, execute );
+        const modulesPanel = new ModulesPanel( document.getElementById( "modulesElement" ), server, execute );
         const gamesPanel = new GamesPanel( document.getElementById( "gamesElement" ), server, execute );
 
         function refreshRecordings() { // Shows the links to the recorded games, if there are new ones //
@@ -339,16 +442,17 @@ window.onload = function() {
         prepareButtonElement.addEventListener( "click", function() {
             execute( ServerTerminal.Command.New );
         } );
-        rulesButtonElement.addEventListener( "click", function() {
-            /* A page can neither open a file by its name nor see when it changes, so there is no command for this */
-            rulesFileElement.value = ""; // the same file can be chosen again
-            rulesFileElement.click();
+        moduleButtonElement.addEventListener( "click", function() {
+            modulesPanel.open();
         } );
-        rulesFileElement.addEventListener( "change", function() {
-            let file = rulesFileElement.files[ 0 ];
-            if ( !file ) return;
-            file.text().then( function( text ) { server.changeRules( text ); } ).catch( function( e ) {
-                print( "The rules in " + file.name + " are not valid, so nothing has changed. " + e.message );
+        reloadButtonElement.addEventListener( "click", function() {
+            /* A page cannot see when a file changes, so the host must ask for it */
+            loadModules( getSearch( { time: Date.now() } ) ).then( function() {
+                server.updateModules();
+                refresh();
+                print( "The modules are up to date." );
+            } ).catch( function( e ) {
+                print( "Nothing has changed. " + e.message );
             } );
         } );
         document.getElementById( "settingsElement" ).addEventListener( "submit", function( event ) {
@@ -368,19 +472,24 @@ window.onload = function() {
         } );
     }
 
+    window.addEventListener( "error", function( event ) { /* such as a mistake in the file of a module */
+        print( event.message + ( event.filename ? " (" + event.filename.split( "/" ).slice( -2 ).join( "/" ).split( "?" )[ 0 ] + ", line " + event.lineno + ")" : "" ) );
+    } );
+
     // One server is enough for the whole browser. The lock is released when the tab is closed //
+    function start() { // Loads the modules with their models, then it starts the server //
+        return Promise.all( [ loadModules(), ...moduleNames.map( function( name ) { return loadScript( "modules/" + name + "/model.js" ); } ) ] ).then( startServer );
+    }
     if ( !navigator.locks ) { /* it is available to local files and to secure pages only */
-        startServer();
+        start();
         return;
     }
     navigator.locks.request( "minrts-server", { ifAvailable: true }, function( lock ) {
         if ( lock ) {
-            startServer();
+            start();
             return new Promise( function() {} ); // keep the lock
         }
-        commandElement.disabled = true;
-        prepareButtonElement.disabled = true;
-        rulesButtonElement.disabled = true;
+        [ commandElement, prepareButtonElement, moduleButtonElement, reloadButtonElement ].forEach( function( element ) { element.disabled = true; } );
         print( "The server is already running in another tab. You can close this one." );
     } );
 }

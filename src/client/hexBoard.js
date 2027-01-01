@@ -363,10 +363,33 @@ function setFactionClass( unitElement, faction ) { // Marks a piece with the CSS
     }
 }
 
-function setFacing( unitElement, direction ) { // Shows where a piece looks (e.g. "facing-east"), or nothing if it has no direction //
-    console.assert( unitElement, "Null argument found on function", unitElement );
-    orderedDirections.forEach( function( otherDirection ) {
-        unitElement.classList.toggle( "facing-" + otherDirection, otherDirection === direction );
+function setProperties( unitElement, properties ) { // Marks a piece with the properties that its unit has in this module (e.g. data-property-facing="east"), so that the stylesheet of the module can show them. Any previous one is removed //
+    console.assert( unitElement && properties, "Null argument found on function", unitElement, properties );
+    unitElement.getAttributeNames().forEach( function( attribute ) {
+        if ( attribute.startsWith( "data-property-" ) ) unitElement.removeAttribute( attribute );
+    } );
+    for ( let name in properties ) unitElement.setAttribute( "data-property-" + name, properties[ name ] );
+}
+
+function clearPiece( unitElement, stepElement ) { // Removes a piece from its position //
+    console.assert( unitElement && stepElement, "Null argument found on function", unitElement, stepElement );
+    unitElement.removeAttribute( "data-label" );
+    unitElement.removeAttribute( "data-unit-id" );
+    unitElement.className = "";
+    stepElement.className = "";
+    setProperties( unitElement, {} );
+}
+
+function wearModule( description ) { // Gives this page the looks of a module. The argument comes from GameModule.getDescription(), and the older recordings do not have it //
+    document.querySelectorAll( "link[data-module-style]" ).forEach( function( linkElement ) { linkElement.remove(); } );
+    ( description?.styles || [] ).forEach( function( path ) {
+        /* It comes from the server or from a file, so it must not lead anywhere else */
+        if ( !/^[\w-]+\/[\w-]+\.css$/.test( path ) ) return;
+        let linkElement = document.createElement( "link" );
+        linkElement.rel = "stylesheet";
+        linkElement.href = "modules/" + path;
+        linkElement.setAttribute( "data-module-style", "" );
+        document.head.append( linkElement );
     } );
 }
 
@@ -399,6 +422,7 @@ function renderGhost( unitId, label, faction, unitElement, stepElement ) { // Sh
     unitElement.dataset.unitId = unitId;
     setFactionClass( unitElement, faction );
     stepElement.className = "";
+    setProperties( unitElement, {} );
 }
 
 function playEventAnimation( eventType, direction, faction, previousFaction, unitElement, stepElement ) { // Plays the animation of a game event on a piece. The events without animation are ignored //

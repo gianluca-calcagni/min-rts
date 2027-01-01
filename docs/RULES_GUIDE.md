@@ -8,9 +8,9 @@ The research question is: **which minimum set of rules makes a tactic emerge by 
 
 1. **Invent** a rule, as small as possible.
 2. **Predict** its effects, and write the prediction down before running anything: which line of the report will change, in which direction, and why.
-3. **Run** the laboratory. It takes less than a minute for two sets of rules, and nobody has to be trained:
+3. **Run** the laboratory. It takes about a minute, and nobody has to be trained:
    ```
-   node lab.js rules=myRules.js
+   node lab.js module=myModule
    ```
 4. **Compare** the report with the prediction. A wrong prediction is the most interesting outcome: find out why, by watching a game or by changing one thing at a time.
 5. **Report** the rule, the prediction, the outcome, and what is still unknown.
@@ -30,27 +30,40 @@ The standard rules follow **the any-order principle**: imagine the units acting 
 - a unit that steps away avoids any attack, unless somebody else steps into the same cell: in that case nobody moves, and it can be captured
 - a unit is captured if its attackers are more than its defenders and the rival attackers together. With `majority=false`, one defender or one rival is enough to save it, however many units attack it
 - a defender that is captured in the same round does not count
-- the units can have a direction, with the option `front`: then they step only ahead, and they spend a round to turn. By default they have none
 - three or more units that step into each other in a circle, or two that swap places, are all stopped.
 
 ## How to write a rule
 
-Copy `src/server/rules.js` and change the copy. The file must define `gameRules`, a list with one `Sight` (see "How far the units see") and some `Rule`, which are applied in that order at each round. Each rule receives the round, and it decides some of the intents that are still pending:
+The rules are in a **module**: a folder of `modules/` with a file `module.js`. The smallest one is this:
+
+```js
+GameModule.define( "myModule", function() {
+    return {
+        base: "standard",
+        getRules: function( baseRules ) { return [ new Rule( "My rule", function( round ) { /* … */ } ), ...baseRules ]; }
+    };
+} );
+```
+
+It starts from the rules of the standard game, in `modules/standard/module.js`, and it can add, remove or replace any of them. Everything else that a module can have, such as its own options and new properties for the units, is in [MODULES.md](MODULES.md).
+
+`getRules` gets a list with one `Sight` (see "How far the units see") and some `Rule`, which are applied in that order at each round. Each rule receives the round, and it decides some of the intents that are still pending:
 
 | What you can use | Meaning |
 |---|---|
 | `round.intents` | Map from the ID of a unit to its intent. Each unit has one |
 | `round.roundNumber` | Number of the round |
-| `round.tuning` | The options `majority`, `front` and `turn`, described in README.md. A rule can ignore them, but then they have no effect |
-| `unit.direction` | Where the unit looks, or `null`. With `unit.isInFront( cell )`, `unit.getTurnsTowards( cell )` and `unit.turn( number )` a rule can use it and change it: see the rule `Facing` |
+| `round.tuning` | The values of the options of the module, such as `round.tuning.majority` |
+| `unit.properties` | What the unit has in this module, if anything. A rule can use it and change it: see `modules/facing/module.js` |
 | `intent.unit` | The unit. `unit.currentPlayer` is its owner, `unit.currentCell` is its cell **now**: earlier rules may have moved it |
 | `intent.currentCell` | The cell of the unit before the round |
 | `intent.step.nextCell` | The cell where it wants to go: its own one, if it holds |
 | `cell.currentUnit`, `cell.isHole`, `cell.getAdjacentCells()` | Who is in a cell now, if it is a hole, and the six cells around it |
 | `cell.distanceFrom( otherCell )` | Number of steps, ignoring the holes |
-| `intent.outcome` | `Intent.Outcome.Pending`, `Granted` or `Denied` |
+| `intent.outcome` | `Intent.Outcome.Pending`, `Granted`, `Denied` or `Withdrawn` |
 | `intent.granted()` | Does what the unit wants: it moves, it captures, or it defends |
 | `intent.deniedBy( reason )` | Stops the unit. The reasons are in `Intent.DenyReason`, such as `MovementBlock` and `ConversionBlock` |
+| `intent.withdrawn()` | The unit gives up what it wanted, and nobody has stopped it. The next rules must ignore it, as they do with anything that is not pending |
 
 Two constraints are enforced:
 - at the end of the list no intent can be left pending
@@ -60,7 +73,7 @@ One is only a preference: the rules should be **fair**. The laboratory reports w
 
 ## How far the units see
 
-The list has exactly one `Sight`. Its function receives a unit and what it has just done, and it gets how many steps away the unit can see from now on: 0, 1, 2, and so on. The intent is `null` when there is nothing to tell: at the start of the game, or if the unit has just been captured. In this example, whoever stands still sees farther than whoever moves:
+The list has exactly one `Sight`. To change it, replace the one of the base: `[ new Sight( … ), ...baseRules.filter( rule => rule instanceof Rule ) ]`. Its function receives a unit and what it has just done, and it gets how many steps away the unit can see from now on: 0, 1, 2, and so on. The intent is `null` when there is nothing to tell: at the start of the game, or if the unit has just been captured. In this example, whoever stands still sees farther than whoever moves:
 
 ```js
 new Sight( "Watchers", function( unit, intent ) {
@@ -73,20 +86,28 @@ Whatever the number is:
 - a unit that has been stopped sees who did it for one round, even if it cannot see that far. This is why 0 is an interesting number: each step becomes a question, and whoever stops a unit reveals itself
 - the model `Trained` cannot use more than two steps, because its input has no room for more.
 
-What some of these numbers cause is described in [experiments/5-short-sight](../experiments/5-short-sight/README.md), and what happens when the players learn to live with one step is in [experiments/6-one-step-sight](../experiments/6-one-step-sight/README.md).
+What some of these numbers cause is described in [experiments/5-short-sight](../modules/standard/experiments/5-short-sight/README.md), and what happens when the players learn to live with one step is in [experiments/6-one-step-sight](../modules/standard/experiments/6-one-step-sight/README.md).
 
 ## Tuning without writing anything
 
-Some numbers of the standard rules are options, so the quickest experiment is one line: `node lab.js front=3` compares the standard rules with the same ones, but with units that can only step ahead. The options are `majority`, `front` and `turn`, and they can be combined.
+Some numbers of the rules are options, so the quickest experiment is one line: `node lab.js majority=false` compares the standard game with itself, but with the other variant of the principle. `node lab.js module=facing front=3` compares it with units that can only step ahead.
 
 ## An example
 
 This example starts from the variant `majority=false`, where a single defender stops everybody. With the majority it would change almost nothing, because two attackers already beat one defender.
 
-**Rule**: a unit attacked by two free units of the same player cannot be defended. "Free" means that nobody is stepping into them. In the copy of `rules.js`, add this before `new Rule( "Attacks", …`:
+**Rule**: a unit attacked by two free units of the same player cannot be defended. "Free" means that nobody is stepping into them. It must come just before the rule `Attacks`, so `getRules` is:
 
 ```js
-new Rule( "Outnumbered", function( round ) {
+getRules: function( baseRules ) {
+    return baseRules.flatMap( function( rule ) { return rule.name === "Attacks" ? [ outnumbered, rule ] : [ rule ]; } );
+}
+```
+
+And this is the rule, to be written before `return {`:
+
+```js
+let outnumbered = new Rule( "Outnumbered", function( round ) {
     // Find who is targeted by whom, before changing anything //
     let targetIdToIntents = {};
     for ( let intent of Object.values( round.intents ) ) {
@@ -105,10 +126,10 @@ new Rule( "Outnumbered", function( round ) {
         others.forEach( function( intent ) { intent.deniedBy( Intent.DenyReason.ConversionBlock ); } );
         attacks.forEach( function( intent ) { intent.granted(); } );
     } );
-} ),
+} );
 ```
 
-Run it with `node lab.js rules=myRules.js majority=false`: the option applies to both columns of the report.
+Run it with `node lab.js module=outnumbered majority=false`: the option applies to both columns of the report.
 
 **Prediction**: a gate cannot be held anymore, because two units fit in front of it. On open ground, chasing a lone unit is as hard as before, because nobody defends it.
 
@@ -146,11 +167,12 @@ The units of a scripted team share what they see, and at the start they know whe
 | Tactic | What happened |
 |---|---|
 | `pincer` | A unit was captured while it was stepping away, because a friend of its attacker was stepping into the same cell |
-| `flank` | A unit was captured by somebody who was not in front of it, so it could not attack back. Only with the option `front` |
 | `pin` | A unit was captured although some friends were defending it, because all of them were under attack |
 | `breach` | A unit was captured although a friend was defending it, and nobody was attacking the friend. For example, the two friends were stepping into each other, or the defence was not enough |
 | `defence` | A unit was under attack, and a friend was defending it. It was not captured |
 | `chokepoint` | Same as `defence`, in a cell where the holes divide the ways out into separate groups |
+
+A module can add its own: `facing` has `flank`, when a unit was captured by somebody who was not in front of it.
 
 They describe what happened, not what the players had in mind: in a crowded battle, many pincers happen by chance.
 
@@ -158,18 +180,40 @@ They describe what happened, not what the players had in mind: in a crowded batt
 
 **What the report cannot tell you:**
 - the players do not adapt to your rule. If a new tactic is needed to exploit it, the report does not show it: only a training does. The opposite happens too: with a sight of one step the games seemed to end, until the players learnt how to live with it
-- the model `Trained` has learnt with `majority=false` and two steps of sight
+- the model `Trained` of the standard game has learnt with `majority=false` and two steps of sight
 - with 40 games for each line, a difference of less than 20 points can be chance. Use `games=200` on one map to be sure.
 
 ## How to look closer
 
-- **Try one map only**: `node lab.js rules=myRules.js map=assets/maps/pin.txt games=200`
+- **Try one map only**: `node lab.js module=myModule map=modules/standard/maps/pin.txt games=200`
 - **Watch the games**: add `recordings=recordings/lab`, then open a file of that folder with `replay.html`
-- **List the tactics of a recording**, round by round: `node lab.js replay=recordings/lab/<name of the file>`. The four games in `assets/replays/` are older: they do not say what the captured units wanted to do, so their pincers cannot be found.
+- **List the tactics of a recording**, with the round and the cell of each one: `node lab.js replay=recordings/lab/<name of the file>`. The four games of the module `standard` are older: they do not say what the captured units wanted to do, so their pincers cannot be found.
+- **Read a round as text**, if you cannot look at a page: add `rounds=77-79`, and `around=6,1` to see only what is close to a cell. Do it often. A lack of cooperation, and even a mistake in the rules, were found by watching the games, not by reading the numbers.
+
+This is how the last unit of `modules/facing/recordings/hunt.jsonl` is captured. The row of the cell `6,1` is the first one, because the other rows are omitted here:
+```
+    -8,1   . . . . . . . . . . . . A A B .
+    -8,0  . . . . . . . . . . . . . . A . .
+  B in 6,1 (facing west) attacks A west to 5,1: denied (CircularLoop). CAPTURED by A
+  A in 5,1 (facing east) attacks B east to 6,1: denied (CircularLoop)
+  A in 6,0 (facing north-east) attacks B north-east to 6,1: done
+  FLANK by A, about the unit in 6,1
+```
+- The drawing shows the units **before** the round, in the same format as the maps below. The coordinates on the left are those of the first cell of the row, and they grow by one towards the right.
+- The text tells what the units wanted, and how it ended. `CircularLoop` means that two units were stepping into each other. The other reasons are in `Intent.DenyReason`. An order that was withdrawn is described as "it gives up".
+- A defence that nobody needed is "denied" too: it had no effect.
+
+## After a training
+
+If your rule deserves it, somebody can train a model on it: see "Training a new model" in README.md. **Ask first**, because it keeps a computer busy for a long time. Then:
+1. Write your predictions before the training ends.
+2. Examine the model: `python -m minrts.exam <file of the model> module=myModule`. All the models take the same exam, so they can be compared.
+3. Read some of its games as text, to see how the numbers come about.
+4. Write down what you have found, failures included: see "How to add an experiment" in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 ## How to draw a map
 
-A map is a text file, such as those in `assets/maps/`. Four lines describe it, and the rest is a drawing:
+A map is a text file, such as those in `modules/standard/maps/`. If it is in the folder `maps/` of your module, the laboratory always tries it. Four lines describe it, and the rest is a drawing:
 
 ```
 question: Can a lone unit escape from two?
@@ -194,9 +238,9 @@ A good map answers one question, and at least two plans should end differently o
 
 ## Ideas to try
 
-More rules, ready to be tried and changed, are in [experiments/7-ideas-for-rules](../experiments/7-ideas-for-rules/README.md). Nobody knows the answers to these questions yet:
+More rules are in [experiments/7-ideas-for-rules](../modules/standard/experiments/7-ideas-for-rules/README.md) and in "Ideas for new rules" in [ROADMAP.md](ROADMAP.md). Nobody knows the answers to these questions yet:
 - Which is the smallest change that makes staying together worse than spreading out?
-- The last units run away forever, even with a short sight. With `front=1` they manage to less often. Is there a rule that stops them, also after they have learnt it?
+- The last units run away forever, even with a short sight. In the module `facing` they manage to less often. Is there a rule that stops them, also after they have learnt it?
 - Which sight makes it convenient to send a scout, or to wait in ambush behind a hole?
 - With which rule is it better to wait than to attack first?
 - Can a tactic pay only when at least four units cooperate?

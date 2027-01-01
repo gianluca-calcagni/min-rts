@@ -21,7 +21,7 @@ class ServerController { // Manages one game. It does not know who is connected:
     bots;                      // map: playerId → Bot
     roundEvents = [];          // list of GameEvent of the last round, in global coordinates
     #isHeaderWritten = false;  // true if the recording contains the start of the game
-    #recordedRules;            // the last rules mentioned in the recording
+    #recordedModule;           // the last GameModule mentioned in the recording
     #sendMessage;              // function that delivers a message to a remote player, given the message and the ID of the player
 
     // CONSTRUCTOR //
@@ -54,7 +54,7 @@ class ServerController { // Manages one game. It does not know who is connected:
         // Create the game (with optional seed for deterministic PRNG) //
         let resourcePattern = position ? Game.Pattern.Empty : config.resourcePattern || Game.Pattern.Kaleido;
         let seed = config.seed;
-        this.game = new Game( gamers, map, resourcePattern, seed, config.rules, config.carvings, config.tuning );
+        this.game = new Game( gamers, map, resourcePattern, seed, config.module, config.carvings, config.tuning );
         if ( position ) this.game.setPosition( position );
         if ( config.mirroredViews ) this.game.mirrorPlayers();
         this.gameId = config.gameId || generateUUID();
@@ -84,7 +84,7 @@ class ServerController { // Manages one game. It does not know who is connected:
     createBot( playerId ) { // Create the computer player that controls some units //
         console.assert( playerId, "Null argument found on method", this, playerId );
         let botSeed = Math.floor( this.game.rng.next() * 0x7FFFFFFF );
-        this.bots[ playerId ] = new Bot( this.game.players[ playerId ].type, botSeed, this.buildGameInit( playerId ) );
+        this.bots[ playerId ] = new Bot( this.game.players[ playerId ].type, botSeed, this.buildGameInit( playerId ), this.game.module.getLayersOfModel.bind( this.game.module ) );
     }
 
     setPlayerName( playerId, name ) { // Give a name to a player. The recording contains the names at the first round //
@@ -129,6 +129,7 @@ class ServerController { // Manages one game. It does not know who is connected:
             type: "GameInit",
             gameId: this.gameId,
             playerId: playerId,
+            module: this.game.module.getDescription(),
             mapConfig: {
                 length: map.length,
                 shape: getLocalShape( map.shape, gamer ),
@@ -313,9 +314,9 @@ class ServerController { // Manages one game. It does not know who is connected:
         }, playerId );
     }
 
-    setRules( rules ) { // Change the rules of this game, from the next round on //
-        console.assert( rules, "Null argument found on method", this, rules );
-        this.game.setRules( rules );
+    setModule( gameModule ) { // Change the rules of this game, from the next round on //
+        console.assert( gameModule, "Null argument found on method", this, gameModule );
+        this.game.setModule( gameModule );
     }
 
     // RECORDING //
@@ -334,7 +335,7 @@ class ServerController { // Manages one game. It does not know who is connected:
 
     buildHeaderRecord() { // Build the NDJSON header line (game config, players, initial units in global coords) //
         let game = this.game;
-        this.#recordedRules = game.rules;
+        this.#recordedModule = game.module;
 
         let players = [];
         for ( let playerId in game.players ) {
@@ -364,6 +365,7 @@ class ServerController { // Manages one game. It does not know who is connected:
             version: 2, // version 2 includes the deny reason of each intent, no colours, and the unit IDs are emoticons
             gameId: this.gameId,
             timestamp: new Date().toISOString(),
+            module: game.module.getDescription(),
             config: {
                 length: game.map.length,
                 shape: game.map.shape,
@@ -373,7 +375,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                 seed: this.seed,
                 unknownHoles: this.unknownHoles,
                 ...game.tuning,
-                rules: Rule.getFingerprint( game.rules )
+                rules: game.module.fingerprint
             },
             players: players,
             units: this.buildUnitRecords(),
@@ -391,8 +393,9 @@ class ServerController { // Manages one game. It does not know who is connected:
                 y: u.currentCell.y,
                 playerId: u.currentPlayer.id
             };
-            /* Most of the units have the default sight, so only the others mention it */
-            if ( u.direction ) unitRecord.direction = u.direction;
+            /* Most of the units have no property and the default sight, so only the others mention them */
+            let properties = Object.entries( u.properties ).filter( function( [ name, value ] ) { return value !== null; } );
+            if ( properties.length > 0 ) unitRecord.properties = Object.fromEntries( properties );
             if ( u.sight !== DEFAULT_SIGHT ) unitRecord.sight = u.sight;
             if ( u.revealedCells.length > 0 ) unitRecord.revealedCells = u.revealedCells.map( function( cell ) { return [ cell.x, cell.y ]; } );
             units.push( unitRecord );
@@ -427,9 +430,9 @@ class ServerController { // Manages one game. It does not know who is connected:
         };
 
         // Take note of the new rules, if they have just changed //
-        if ( this.#recordedRules && this.#recordedRules !== game.rules ) {
-            record.rules = Rule.getFingerprint( game.rules );
-            this.#recordedRules = game.rules;
+        if ( this.#recordedModule && this.#recordedModule !== game.module ) {
+            record.rules = game.module.fingerprint;
+            this.#recordedModule = game.module;
         }
         return record;
     }
@@ -518,7 +521,7 @@ class ServerController { // Manages one game. It does not know who is connected:
                     y: localCoords[1],
                     isFriendly: isFriendly,
                     faction: swapFactionForRecipient( unit.currentPlayer.faction, gamer.faction ),
-                    direction: toLocalDir( unit.direction ),
+                    properties: getLocalProperties( unit.properties, this.game.module.unitProperties, gamer ),
                     currentIntentDirection: toLocalDir( intentDirection ),
                     ...ownSight
                 });
@@ -667,7 +670,6 @@ class GameServer { // Hosts many games at the same time. The host decides the op
     // INSTANCE PROPERTIES //
     games = {};      // map: gameId → HostedGame
     settings;        // the GameSettings of the next games
-    rules = gameRules; // the rules of all the games. See rules.js
     #log;            // function that receives a short text about what has just happened
     #archive;        // where the recordings are: an object with the methods createRecorder( gameId ), getRecordings(), and read( gameId, onRead )
 
@@ -768,19 +770,24 @@ class GameServer { // Hosts many games at the same time. The host decides the op
             if ( message.type === "GameInit" ) message.seatKey = seat ? seat.key : null;
             if ( seat && seat.client ) seat.client.connection.send( message );
         }, settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
-        controller.startGame( { ...settings.getGameConfig(), gameId: gameId, rules: this.rules } );
+        controller.startGame( { ...settings.getGameConfig(), gameId: gameId } );
         game = new HostedGame( controller, isCustom );
         this.games[ gameId ] = game;
         this.#logGame( game, "started with seed " + controller.seed );
         return game;
     }
-    changeRules( text ) { // Changes the rules of all the games, including those in progress. The argument is the text of a file such as rules.js. If it is not valid, it throws an error and nothing changes //
-        console.assert( typeof text === "string", "Invalid argument found on method", this, text );
-        this.rules = Rule.read( text );
+    updateModules() { // Changes the rules of all the games, including those in progress, after some modules have been defined again. If any of them is not valid, it throws an error and nothing changes //
+        GameModule.update();
+        this.settings = this.settings.getCopyWith( {} );
+        let changedNames = new Set();
         for ( let gameId in this.games ) {
-            this.games[ gameId ].controller.setRules( this.rules );
+            let controller = this.games[ gameId ].controller;
+            let gameModule = GameModule.get( controller.game.module.name );
+            if ( gameModule === controller.game.module ) continue;
+            controller.setModule( gameModule );
+            changedNames.add( gameModule.name );
         }
-        this.#log( "All the games follow the rules " + Rule.getFingerprint( this.rules ) + " from the next round on" );
+        changedNames.forEach( function( name ) { this.#log( "The games of the module " + name + " follow its new rules " + GameModule.get( name ).fingerprint + " from the next round on" ); }, this );
     }
     removeFromGame( client ) { // Takes note that a client has left its game, if any. Its seat is still reserved //
         console.assert( client, "Null argument found on method", this, client );
