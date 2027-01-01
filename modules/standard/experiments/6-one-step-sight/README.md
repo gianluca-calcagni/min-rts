@@ -1,6 +1,6 @@
 # 6. One-step sight
 
-*2026-12-29. No model was adopted.*
+*2026-12-29. Three models trained, none adopted.*
 
 ## Question
 In the [survey about the sight](../5-short-sight/README.md), most games ended when the units could see one step instead of two. But those players had learnt with two steps. Do the games still end when the players have learnt with one?
@@ -59,6 +59,8 @@ Three models, each trained once for 250 epochs. The only rule that is different 
 How much to trust it: each model was trained once, so the differences between the three can be due to chance. What they have in common, that the games do not end and that the hunters do not cooperate, is more solid.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 Copy `src/server/rules.js` to `python/one-step.js`, and change the number of steps in `new Sight( … )` from 2 to 1. Then, from the folder `python`:
 - `python -m minrts.train_ppo --output recordings/one-step-attackers rules=one-step.js`
 - the same with `carvings=3` for `many-holes`

@@ -1,6 +1,6 @@
 # 3. Recogniser
 
-*2026-12-29. The model is `python/recogniser.pt`.*
+*2026-12-29. One model trained, which does not play: it is `recogniser.pt`, in the folder of the module.*
 
 ## Question
 Can a model find the interesting moments of a game by watching it?
@@ -42,4 +42,6 @@ The test about the coordinated team: 40 hunts for each kind of team, with six hu
 A model can recognise a good position without being told what a tactic is. It cannot give it a name. The laboratory does the opposite: it knows the names of some tactics, but it finds them only when they succeed.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the folder `python`, `python -m minrts.train_recogniser ppo_model.pt`: 605 games, 35,000 states, less than 5 minutes on an Apple M4, mostly on its GPU. How the networks work is in "Recogniser" in [ARCHITECTURE.md](../../../../docs/ARCHITECTURE.md). `metrics.json` contains the results on all the maps.

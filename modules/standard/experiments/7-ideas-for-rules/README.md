@@ -62,4 +62,6 @@ So 7 units are the smallest fortress on open ground. A group without anybody in 
 - **Do not trust the last table too much.** With a short sight the games ended too, until the players learnt it: see [6. One-step sight](../6-one-step-sight/README.md). Only a training can tell.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the root of the project, `node lab.js rules=experiments/7-ideas-for-rules/rest-after-denial.js`, or another file. They are copies of `src/server/rules.js`: `rest-after-denial.js` has one rule more, after the `Sight`, while `majority.js` changes the rule `Attacks`. The laboratory tells about the fairness, the gate and the whole games. The scripts of the groups and of the hunts are not published yet.

@@ -3,7 +3,7 @@ Training of a recogniser (see recogniser.py): a model of the players plays many 
 itself on different maps, then the recogniser learns to guess what comes next.
 
 Usage (from the folder python/):
-    python -m minrts.train_recogniser ../modules/standard/ppo_model.pt --output recordings/recogniser
+    python -m minrts.train_recogniser ../modules/standard/ppo_model.pt --name my-recogniser
 
 The folder of the results contains the recogniser and its metrics. The metrics compare the
 two networks on games never seen during the training, map by map. The unit is the nat: the
@@ -23,6 +23,7 @@ import torch
 import torch.nn.functional as F
 
 from .game_batch import GameBatch
+from .modules import get_training_folder
 from .policy import ActorCritic
 from .recogniser import HORIZONS, PLAYERS, Guess, Recogniser, describe
 from .recording import Recording, get_board, read_recording
@@ -162,7 +163,7 @@ def train(model: Recogniser, examples: list, device: str, minutes: float, passes
 def main():
     parser = argparse.ArgumentParser(description="Train a recogniser of the interesting moments of a game")
     parser.add_argument("player", help="file of the model that plays the games, trained by train_ppo.py")
-    parser.add_argument("--output", default="recordings/recogniser", help="folder of the results")
+    parser.add_argument("--name", required=True, help="name of this training: its folder is modules/standard/trainings/<name>/")
     parser.add_argument("--games", type=int, default=80, help="games for each kind of map")
     parser.add_argument("--max-rounds", type=int, default=300, help="rounds after which a game is stopped")
     parser.add_argument("--workers", type=int, default=2, help="kinds of maps to play at the same time")
@@ -170,10 +171,11 @@ def main():
     parser.add_argument("--minutes", type=float, default=10, help="longest time for the learning, without the games")
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
-    model_file = os.path.join(args.output, "recogniser.pt")
+    output = get_training_folder("standard", args.name)
+    model_file = os.path.join(output, "recogniser.pt")
     if os.path.exists(model_file):
-        raise SystemExit(f"There is already a recogniser in {args.output}. Choose another folder with --output")
-    os.makedirs(args.output, exist_ok=True)
+        raise SystemExit(f"There is already a recogniser in {output}. Choose another name")
+    os.makedirs(output, exist_ok=True)
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
@@ -185,7 +187,7 @@ def main():
             index, options = index_and_options
             games = args.games if options in MAPS else args.games // 4
             return play_games(args.player, games, args.max_rounds,
-                              {"seed": args.seed + 1_000_000 * index, **options}, args.output)
+                              {"seed": args.seed + 1_000_000 * index, **options}, output)
         games_by_map = list(executor.map(play, enumerate(MAPS + NEW_MAPS)))
     training = [game for games in games_by_map[:len(MAPS)] for game in games[len(games) // 8:]]
     print(f"games={sum(map(len, games_by_map))} examples={sum(len(game['share']) for game in training)} "
@@ -201,9 +203,9 @@ def main():
         metrics["maps"].append({"options": options, "is_new": is_new, "games": len(held_out),
                                 **evaluate(model, held_out, device)})
         print(json.dumps(metrics["maps"][-1]), flush=True)
-    with open(os.path.join(args.output, "metrics.json"), "w", encoding="utf-8") as file:
+    with open(os.path.join(output, "metrics.json"), "w", encoding="utf-8") as file:
         json.dump(metrics, file, indent=2)
-    print(f"The results are in {args.output} ({time.time() - start:.0f} seconds)")
+    print(f"The results are in {output} ({time.time() - start:.0f} seconds)")
 
 
 if __name__ == "__main__":

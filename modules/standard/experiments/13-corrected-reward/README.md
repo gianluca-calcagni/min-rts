@@ -1,6 +1,6 @@
 # 13. Corrected reward
 
-*2026-12-31. The model was not adopted: it is weaker than the baseline, and [experiment 14](../14-equal-trainings/README.md) shows that it is not by chance.*
+*2026-12-31. One model trained, not adopted: it is weaker than the baseline, and [experiment 14](../14-equal-trainings/README.md) shows that it is not by chance.*
 
 ## Question
 The reward of the [baseline](../1-baseline/README.md) had a mistake: a unit was paid for a capture also when its target had escaped, if the unit took its place and there was a friend just beyond it. Did it matter?
@@ -49,4 +49,4 @@ The predictions:
 - **It may also be chance.** When this was written, nobody had ever repeated a training with another seed. **It was measured**, and it is not chance: see [14. Equal trainings](../14-equal-trainings/README.md), which also excludes the older rules. The cause is the mistake: see [15. The mistake on purpose](../15-mistake-on-purpose/README.md).
 
 ## How to repeat it
-From the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --output recordings/corrected-reward majority=false`: 250 epochs, 44 minutes at low priority on a busy computer. Most of the behaviours are now measured by `python -m minrts.exam`.
+From the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --name corrected-reward majority=false`: 250 epochs, 44 minutes at low priority on a busy computer. Most of the behaviours are now measured by `python -m minrts.exam`.

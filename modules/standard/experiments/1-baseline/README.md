@@ -1,6 +1,6 @@
 # 1. Baseline
 
-*2026-12-28. This is the model of the players of type `Trained`.*
+*2026-12-28. One model trained. It is the one of the players of type `Trained`.*
 
 ## Question
 What do the units learn by playing against themselves, with the standard rules and a simple reward?
@@ -42,4 +42,6 @@ At each round, a unit receives the sum of these numbers:
 The model plays well locally, because locally is where it is paid. There is no sign of a common plan.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the folder `python`, `python -m minrts.train_ppo --output recordings/my-baseline`: default options, 250 epochs, 12 minutes and 43 seconds on an Apple M4 busy with other programs. `ppo_model.pt` is the model, `metrics.json` is what happened at each epoch. The shares of victories in the metrics come from 96 games of up to 400 rounds, so they are slightly different from those above.

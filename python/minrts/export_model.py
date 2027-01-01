@@ -3,7 +3,7 @@ Exports a trained model to the JS side, where it plays as a player of type "Trai
 The servers need neither Python nor PyTorch to play with it, and this script does not need PyTorch.
 
 Usage (from the folder python/):
-    python -m minrts.export_model ../modules/standard/ppo_model.pt    # it writes ../modules/standard/model.js
+    python -m minrts.export_model standard    # from modules/standard/ppo_model.pt to modules/standard/model.js
 
 The file .pt is an archive: "data.pkl" describes the tensors, and each file "data/<key>"
 contains the numbers of one of them (little-endian float32).
@@ -17,7 +17,7 @@ import os
 import pickle
 import zipfile
 
-from . import REPOSITORY
+from .modules import MODULES
 
 # Layers of ActorCritic (see policy.py) that choose the action, in order.
 # The value head is not exported, because it is useful during the training only.
@@ -86,12 +86,11 @@ def export_model(model_file: str, script_file: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Export a trained model to the JS side")
-    parser.add_argument("model", help="file of a model trained by train_ppo.py")
-    parser.add_argument("--module", default="standard", help="module whose players use this model")
-    args = parser.parse_args()
-    script_file = os.path.join(REPOSITORY, "modules", args.module, "model.js")
-    export_model(args.model, script_file)
+    parser = argparse.ArgumentParser(description="Export the trained model of a module to the JS side")
+    parser.add_argument("module", help="name of the module: its file ppo_model.pt is read, and its file model.js is written")
+    module_folder = os.path.join(MODULES, parser.parse_args().module)
+    script_file = os.path.join(module_folder, "model.js")
+    export_model(os.path.join(module_folder, "ppo_model.pt"), script_file)
     print(f"Model exported to {script_file}")
 
 

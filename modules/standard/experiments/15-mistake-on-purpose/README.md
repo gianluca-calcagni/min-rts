@@ -1,6 +1,6 @@
 # 15. The mistake on purpose
 
-*2027-01-01. The strength came back, so the mistake was a useful lesson. The model was not adopted: it is as strong as the baseline, and its reward has no principle behind it.*
+*2027-01-01. One model trained, not adopted: it is as strong as the baseline, and its reward has no principle behind it. The strength came back, so the mistake was a useful lesson.*
 
 ## Question
 The models of the experiments [13](../13-corrected-reward/README.md) and [14](../14-equal-trainings/README.md) are weaker than the baseline. Is it because their reward does not have the mistake of the older one?
@@ -65,4 +65,4 @@ The predictions:
 - **What to try next**: a principle in place of the mistake, such as paying whoever takes the cell of an enemy that has just left it, with or without a friend beyond it. The risk is an endless chase that pays forever, so whoever is chased away should pay the same.
 
 ## How to repeat it
-Copy the folder `following` into `modules/`. Then, from the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --output recordings/following module=following majority=false`: 47 minutes at low priority on a busy computer. For the exam, `module=following` is not needed, because the rules are the standard ones.
+Copy the folder `following` into `modules/`. Then, from the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --name mistake-on-purpose module=following majority=false`: 47 minutes at low priority on a busy computer. For the exam, `module=following` is not needed, because the rules are the standard ones.

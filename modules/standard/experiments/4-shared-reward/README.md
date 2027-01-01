@@ -1,6 +1,6 @@
 # 4. Shared reward
 
-*2026-12-29. The model was not adopted.*
+*2026-12-29. One model trained, not adopted.*
 
 ## Question
 Is the reward the reason why the units of the [baseline](../1-baseline/README.md) do not cooperate?
@@ -39,7 +39,9 @@ Only the second line is different from the baseline:
 ## What it means
 **The reward decides if the units cooperate**, but this one does not tell whoever helps from whoever is just passing by. Perhaps this is why the model is weaker: it is a guess, and it was not tested. At the end of the training its choices were also more random than those of the baseline.
 
-The next version should judge each unit by how much its action has improved the position of the team: see "Next steps" in [ROADMAP.md](../../../../docs/ROADMAP.md).
+**What to try next**: pay only whoever was necessary for the capture. **It was tried**: see [9. Necessary friends](../9-necessary-friends/README.md).
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 Apply `changes.patch` to the project (`git apply experiments/4-shared-reward/changes.patch`), then `python -m minrts.train_ppo --output recordings/shared-reward` from the folder `python`: the settings are the same as those of the baseline. It took 47 minutes, because the computer was busy. The scripts that measured the behaviours are not published yet.

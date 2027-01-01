@@ -74,6 +74,19 @@ class Team { // What a scripted player knows: it shares what all its units see, 
             return !cell.currentUnit && !takenCells.has( cell ) && team.getDistance( cell, targetCell ) <= distance;
         } ), function( cell ) { return -team.getDistance( cell, targetCell ) - ( unit.canStep( cell ) ? 0 : 0.1 ); } );
     }
+    getPossibleOrders( orders ) { // Gets the orders that this team can give all together, according to the module. If they are too many, the units far from the rivals hold. Both are maps from Unit to its target Cell //
+        console.assert( orders, "Null argument found on method", this, orders );
+        let activeUnits = [ ...orders.keys() ].filter( function( unit ) { return orders.get( unit ) !== unit.currentCell; } );
+        let limit = this.game.module.getOrdersLimit( this.gamer );
+        if ( activeUnits.length <= limit ) return orders;
+        let team = this, possibleOrders = new globalThis.Map(), freeUnits = new Set( activeUnits );
+        while ( possibleOrders.size < limit ) {
+            let unit = this.getBest( freeUnits, function( unit ) { return -Math.min( ...[ ...team.knownRivals.keys() ].map( function( cell ) { return team.getDistance( unit.currentCell, cell ); } ), Number.MAX_SAFE_INTEGER ); } );
+            possibleOrders.set( unit, orders.get( unit ) );
+            freeUnits.delete( unit );
+        }
+        return possibleOrders;
+    }
     getUnexploredCell( unit, takenCells ) { // Gets the closest cell among those that nobody has seen for the longest time //
         console.assert( unit && takenCells, "Null argument found on method", this, unit, takenCells );
         let team = this;

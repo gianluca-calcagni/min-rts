@@ -218,11 +218,13 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     visitedCells = {};   // set: cellId → true
     events = [];         // events from last round
     eventsByUnit = {};   // map: unitId → event
-    playerStats = {};    // { playerUnitCount, totalUnitCount, playerStatus }
+    playerStats = {};    // { playerUnitCount, totalUnitCount, playerStatus, ordersLimit, properties }
+    playerProperties = {}; // what the players have in this module: map: name → { title, … }
     roundNumber = 0;     // number of the last round
 
     selectedPieces = {}; // map: unitId → Piece (friendly pieces currently selected)
     orders = {};         // map: unitId → Order (standing orders of the friendly pieces; those on hold have none)
+    hasTooManyOrders = false; // true if the player has just sent more orders than the module allows: nobody follows them
     isRecorded = false;  // true if the server is recording this game
     memory;              // the PlayerMemory used to resume this game after refreshing the page
     isWaitingForServer = false; // true while the server is resolving a round
@@ -240,6 +242,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
     #listenerAbort = null; // AbortController for event listeners (cleanup on re-render)
 
     // Elements of the header //
+    ordersElement; // number of orders for the next round, or null if the module does not limit them
     statsElement; // number of units of the player, or the final banner
     timeElement;  // number of the round
     recElement;   // sign that the game is being recorded
@@ -357,6 +360,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         this.isRecorded = message.isRecorded;
         this.holeCells = {};
         this.rememberHoles( message.holeCells );
+        this.playerProperties = message.module.playerProperties;
         this.board = new Board( message.mapConfig );
         this.board.holeCells = this.holeCells;
         this.neutralGhosts = this.memory.ghosts;
@@ -385,6 +389,8 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         let previousPieces = this.pieces;
         this.applyRoundResult( message );
         this.spottedUnitIds = getSpottedUnitIds( Object.values( this.pieces ), previousPieces );
+        if ( this.hasTooManyOrders ) this.orders = {}; // otherwise the same mistake would be repeated at each round. From now on all the pieces hold //
+        this.hasTooManyOrders = false;
         this.updateOrders();
         this.planOrders();
         this.memory.save( this.orders, this.neutralGhosts );
@@ -788,6 +794,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         }
 
         // Send all of them //
+        this.hasTooManyOrders = commands.length > ( this.playerStats.ordersLimit ?? Infinity );
         this.sendMessage({
             type: "SubmitCommands",
             roundNumber: this.roundNumber,
@@ -879,6 +886,7 @@ class Play { // The game as seen by the player: it shows the board, it collects 
         for ( let unitId in this.pieces ) {
             this.pieces[ unitId ].nextDirection = unitIdToDirection[ unitId ] || null;
         }
+        this.renderOrdersNumber();
     }
 
     // AUTOMATIC PLAY //
@@ -926,6 +934,23 @@ class Play { // The game as seen by the player: it shows the board, it collects 
             changeElement.textContent = ( change > 0 ? "+" : "−" ) + Math.abs( change );
             this.statsElement.append( changeElement );
         }
+        for ( let name in this.playerProperties ) {
+            let valueElement = document.createElement( "strong" );
+            valueElement.textContent = this.playerStats.properties[ name ];
+            this.statsElement.append( " · " + this.playerProperties[ name ].title + " ", valueElement );
+        }
+        this.ordersElement = null;
+        if ( ( this.playerStats.ordersLimit ?? null ) !== null ) {
+            this.ordersElement = document.createElement( "strong" );
+            this.statsElement.append( " · Orders ", this.ordersElement );
+            this.renderOrdersNumber();
+        }
+    }
+    renderOrdersNumber() { // Shows how many pieces are about to go, with a warning if they are too many. Only if the module limits them //
+        if ( !this.ordersElement ) return;
+        let ordersNumber = Object.values( this.pieces ).filter( function( piece ) { return piece.nextDirection; } ).length;
+        this.ordersElement.textContent = ordersNumber;
+        this.ordersElement.classList.toggle( "is-loss", ordersNumber > this.playerStats.ordersLimit );
     }
     renderTime( note ) { // Shows the number of the round, followed by an optional note //
         let numberElement = document.createElement( "strong" );

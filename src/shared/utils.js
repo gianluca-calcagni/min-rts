@@ -218,6 +218,34 @@ function getDistance( fromX, fromY, toX, toY, length, shape ) { // Calculates th
 const DEFAULT_SIGHT = 2; // number of steps that a unit can see, whenever a recording does not mention it. The rules can choose any other number
 const orderedDirValues = [ "north-east", "east", "south-east", "south-west", "west", "north-west" ]; // values of Step.Direction and of StepDirection in clockwise order. North and South are excluded, because no unit can go there
 
+function lookAround( x, y, steps, directions, isHoleCell, length, shape ) { // Finds what a unit can see from a cell, as { cells, holes }: two lists of coordinates. The first ones are the cell itself, then the closest ones //
+    console.assert( Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(steps) && isHoleCell && Number.isInteger(length) && shape, "Invalid argument found on function", x, y, steps, directions, isHoleCell, length, shape );
+    /* This is a breadth-first search. Holes block the view, but those next to the unit are always known. The argument isHoleCell is a function that receives the ID of a cell.
+    The directions are a list, or null if the unit looks all around itself. With a list, the view starts from those directions only, and then it always goes farther: it never comes back to the sides of the unit */
+    let cells = [ [ x, y ] ], holes = [];
+    let knownIds = new Set( [ [ x, y ].toString() ] );
+    let lastCells = cells;
+    for ( let step = 1; step <= Math.max( steps, 1 ); ++step ) {
+        let nextCells = [];
+        for ( let lastCell of lastCells ) {
+            orderedDirValues.forEach( function( direction, index ) {
+                let increment = Compass.rotateByMultipleSextants( 0, 1, index );
+                let coords = getCanonicalCoords( lastCell[ 0 ] + increment[ 0 ], lastCell[ 1 ] + increment[ 1 ], length, shape );
+                let cellId = coords.toString();
+                if ( knownIds.has( cellId ) ) return;
+                let isBlocked = isHoleCell( cellId );
+                if ( !isBlocked && step > steps ) return;
+                if ( !isBlocked && directions && ( step === 1 ? !directions.includes( direction ) : getDistance( x, y, coords[ 0 ], coords[ 1 ], length, shape ) < step ) ) return;
+                knownIds.add( cellId );
+                ( isBlocked ? holes : nextCells ).push( coords );
+            } );
+        }
+        cells = cells.concat( nextCells );
+        lastCells = nextCells;
+    }
+    return { cells: cells, holes: holes };
+}
+
 // COORDINATE TRANSLATION (each player has its own local coordinates) //
 /* A frame is anything with the properties { originX, originY, rotation, isMirrored }, such as a player in the engine or in a recording */
 
@@ -283,6 +311,14 @@ function getLocalProperties( properties, unitProperties, frame ) { // Translates
         if ( value !== null ) localProperties[ name ] = ( unitProperties[ name ].isDirection && frame ) ? globalToLocalDirection( value, frame ) : value;
     }
     return localProperties;
+}
+
+function getLevelsOfProperties( properties, playerProperties, unitsNumber ) { // Gets what a trained player knows about its own properties: one number for each level, 1 if the property has reached it and 0 otherwise. The second argument describes them: see GameModule.playerProperties //
+    console.assert( properties && playerProperties && Number.isInteger(unitsNumber), "Null argument found on function", properties, playerProperties, unitsNumber );
+    /* The levels are meant for each unit of the player */
+    return Object.keys( playerProperties ).flatMap( function( name ) {
+        return playerProperties[ name ].levels.map( function( level ) { return properties[ name ] >= level*unitsNumber ? 1 : 0; } );
+    } );
 }
 
 function rotateDirection( direction, sextants ) { // Rotates a direction by some sextants in clockwise order //

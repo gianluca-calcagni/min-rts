@@ -18,7 +18,7 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     currentUnit; // a reference to some unit that is occupying this cell
     visitingPlayers = {}; // map from player ID to true; contains the players that had visibility over this cell (or this hole) in the past
     #adjacentCells; // list of all the adjacent cells, starting from the North direction in clockwise order
-    #sights = []; // list: number of steps → what can be seen from this cell, as { cells, holes }
+    #sights = {}; // map: number of steps and directions → what can be seen from this cell, as { cells, holes }
 
     // CONSTRUCTOR //
     constructor( map, id, x, y ) {
@@ -50,35 +50,23 @@ class Cell { // Represents an internal cell of some map. Only cells can be occup
     removeCurrentUnit() { // Removes the unit from this cell //
         this.currentUnit = null;
     }
-    getVisibleCells( steps ) { // Gets an array containing all the cells that can be seen from this cell, itself included, within a number of steps. Holes block the view //
-        return this.#getSight( steps ).cells;
+    getVisibleCells( steps, directions = null ) { // Gets an array containing all the cells that can be seen from this cell, itself included, within a number of steps. Without a list of directions, it is all around //
+        return this.#getSight( steps, directions ).cells;
     }
-    getVisibleHoles( steps ) { // Gets an array containing all the holes that can be seen from this cell, but not behind another hole. Those next to this cell are always known //
-        return this.#getSight( steps ).holes;
+    getVisibleHoles( steps, directions = null ) { // Gets an array containing all the holes that can be seen from this cell. Those next to this cell are always known //
+        return this.#getSight( steps, directions ).holes;
     }
-    #getSight( steps ) { // Finds what can be seen from this cell //
+    #getSight( steps, directions ) { // Finds what can be seen from this cell //
         console.assert( Number.isInteger(steps) && steps >= 0, "Invalid argument found on method", this, steps );
         /* This is calculated once only, so the holes of the map must not change after the start of the game */
-        if ( !this.#sights[ steps ] ) {
-            let cells = new Set( [ this ] ), holes = new Set();
-            let lastCells = [ this ];
-            for ( let step = 1; step <= Math.max( steps, 1 ); ++step ) {
-                let nextCells = [];
-                for ( let cell of lastCells ) {
-                    for ( let adjacentCell of cell.getAdjacentCells() ) {
-                        if ( adjacentCell.isHole ) {
-                            holes.add( adjacentCell );
-                        } else if ( step <= steps && !cells.has( adjacentCell ) ) {
-                            cells.add( adjacentCell );
-                            nextCells.push( adjacentCell );
-                        }
-                    }
-                }
-                lastCells = nextCells;
-            }
-            this.#sights[ steps ] = { cells: [ ...cells ], holes: [ ...holes ] };
+        let key = directions ? steps + " " + directions : steps;
+        if ( !this.#sights[ key ] ) {
+            let map = this.parentMap;
+            let getCells = function( coordsList ) { return coordsList.map( function( coords ) { return map.getCell( coords[ 0 ], coords[ 1 ] ); } ); };
+            let { cells, holes } = lookAround( this.x, this.y, steps, directions, function( cellId ) { return map.cells[ cellId ].isHole; }, map.length, map.shape );
+            this.#sights[ key ] = { cells: getCells( cells ), holes: getCells( holes ) };
         }
-        return this.#sights[ steps ];
+        return this.#sights[ key ];
     }
     getAdjacentCells() { // Gets an ordered array containing all the adjacent cells, including holes. The order is clockwise and is starting from the North sextant //
         if ( !this.#adjacentCells ) {
@@ -342,6 +330,7 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
     currentCell; // the cell currently occupied by this unit
     currentIntent; // the current intent of this unit, or null if it has been processed already
     sight; // number of steps that this unit can see
+    sightDirections; // list of the directions where this unit looks, or null if it looks all around itself
     properties; // map from the name of each property that the units have in this module to its value, or to null. See GameModule.unitProperties
     revealedCells = []; // list of the cells that this unit knows only because somebody there has just stopped it
 
@@ -356,7 +345,7 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         this.currentCell.setCurrentUnit( this );
         this.id = game.getFreshRandomEmoji();
         this.properties = Object.fromEntries( Object.keys( game.module.unitProperties ).map( function( name ) { return [ name, null ]; } ) );
-        this.sight = game.sight.getSteps( this, null );
+        this.#updateSight( null );
     }
 
     // METHODS //
@@ -364,13 +353,17 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
         console.assert( round, "Null argument found on method", this, round );
         /* A unit that has just been captured forgets what it was doing */
         let intent = round.conversions[ this.id ] ? null : round.intents[ this.id ];
-        this.sight = this.parentGame.sight.getSteps( this, intent || null );
+        this.#updateSight( intent || null );
         this.revealedCells = intent && intent.outcome === Intent.Outcome.Denied ? this.#getRevealedCells( round, intent.step.nextCell ) : [];
+    }
+    #updateSight( intent ) { // Asks the rules what this unit can see, given what it has just done //
+        this.sight = this.parentGame.sight.getSteps( this, intent );
+        this.sightDirections = this.parentGame.sight.getDirections( this );
     }
     #getRevealedCells( round, targetCell ) { // Gets the cells of whoever has stopped this unit, if they are out of its sight //
         console.assert( round && targetCell, "Null argument found on method", this, round, targetCell );
-        /* They are at most two steps away, so with a longer sight there is nothing to add */
-        if ( this.sight >= 2 ) return [];
+        /* They are at most two steps away, so whoever sees that far all around has nothing to add */
+        if ( this.sight >= 2 && !this.sightDirections ) return [];
 
         /* FAIRNESS: a player knows who has stopped its units, whatever the sight is. It is whoever is in the targeted cell, or whoever else wanted that cell if it is empty. If this unit
         was attacking, it is also any other player that wanted the same target. ZERO-KNOWLEDGE: whoever was captured, has withdrawn, or was going around in a circle had no effect on this unit, so it stays unknown */
@@ -380,16 +373,16 @@ class Unit { // Represents a unit in the map. Units belong to players and can mo
             if ( !targetCell.currentUnit ) return true;
             return intent.unit.currentPlayer !== thisUnit.currentPlayer && !round.conversions[ intent.unit.id ] && intent.denyReason !== Intent.DenyReason.CircularLoop;
         } );
-        let visibleCells = this.currentCell.getVisibleCells( this.sight );
+        let visibleCells = this.currentCell.getVisibleCells( this.sight, this.sightDirections );
         let cells = [ targetCell, ...blockers.map( function( intent ) { return intent.unit.currentCell; } ) ];
         return [ ...new Set( cells ) ].filter( function( cell ) { return !cell.isHole && !visibleCells.includes( cell ); } );
     }
     getVisibleCells() { // Gets an array containing all the cells that this unit can see //
-        let cells = this.currentCell.getVisibleCells( this.sight );
+        let cells = this.currentCell.getVisibleCells( this.sight, this.sightDirections );
         return this.revealedCells.length > 0 ? [ ...cells, ...this.revealedCells ] : cells;
     }
     getVisibleHoles() { // Gets an array containing all the holes that this unit can see //
-        return this.currentCell.getVisibleHoles( this.sight );
+        return this.currentCell.getVisibleHoles( this.sight, this.sightDirections );
     }
     canStep( cell ) { // Checks if this unit could go to an adjacent cell at once, according to the module //
         console.assert( cell, "Null argument found on method", this, cell );
@@ -518,20 +511,31 @@ class Rule { // A rule decides the outcome of some of the intents of a round. Th
     }
 }
 
-class Sight { // Decides how far each unit can see. It is written in a module, together with the rules //
+class Sight { // Decides how far each unit can see, and in which directions. It is written in a module, together with the rules //
     // INSTANCE PROPERTIES //
     name;     // name of this sight
     getSteps; // function that receives a Unit and what it has just done, and gets the number of steps that the unit can see. The latter is an Intent, or null if the unit has just started or if it has just been captured
+    #isLookingAt; // function that receives a Unit and an adjacent Cell, and tells if the unit looks in that direction. Without it, all the units look all around themselves
 
     // CONSTRUCTOR //
-    constructor( name, getSteps ) {
-        console.assert( name && typeof getSteps === "function", "Invalid argument found on constructor", name, getSteps );
+    constructor( name, getSteps, isLookingAt = null ) {
+        console.assert( name && typeof getSteps === "function" && ( !isLookingAt || typeof isLookingAt === "function" ), "Invalid argument found on constructor", name, getSteps, isLookingAt );
+        this.#isLookingAt = isLookingAt;
         this.name = name;
         this.getSteps = function( unit, intent ) {
             let steps = getSteps( unit, intent );
             if ( !Number.isInteger( steps ) || steps < 0 ) throw new Error( "The sight \"" + name + "\" must be a number of steps, not " + steps );
             return steps;
         };
+    }
+
+    // METHODS //
+    getDirections( unit ) { // Gets the list of the directions where a unit looks, or null if it looks all around itself //
+        console.assert( unit, "Null argument found on method", this, unit );
+        if ( !this.#isLookingAt ) return null;
+        let adjacentCells = unit.currentCell.getAdjacentCells();
+        let directions = orderedDirValues.filter( function( direction, index ) { return this.#isLookingAt( unit, adjacentCells[ index ] ); }, this );
+        return directions.length < orderedDirValues.length ? directions : null;
     }
 }
 
@@ -672,6 +676,7 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
     rotation = 0; // number of sextant rotations (0–5) for this gamer's local coordinate frame
     isMirrored = false; // true if this gamer's local coordinate frame is mirrored
     units = {}; // map from unit ID to unit. It encloses all the units that belong to this gamer
+    properties = {}; // map from the name of each property that the players have in this module to its value, which is a number. See GameModule.playerProperties
     #maxSight = 0; // the longest sight among the units of this gamer
     #revealedCells = new Set(); // all the cells that the units of this gamer know without seeing them
     status = Gamer.Status.Playing; // current status of this gamer
@@ -748,11 +753,11 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
         console.assert( cell, "Null argument found on method", this, cell );
         if ( cell.isHole ) return false;
 
-        /* Two cells within the same number of steps can see each other, so it is faster to look for the units from the cell than the opposite */
+        /* Two cells within the same number of steps can see each other, unless a unit looks in some directions only. So it is faster to look for the units from the cell than the opposite */
         let thisGamer = this;
         return this.#revealedCells.has( cell ) || cell.getVisibleCells( this.#maxSight ).some( function( visibleCell ) {
             let unit = visibleCell.currentUnit;
-            return unit && unit.currentPlayer === thisGamer && ( unit.sight === thisGamer.#maxSight || unit.getVisibleCells().includes( cell ) );
+            return unit && unit.currentPlayer === thisGamer && ( ( unit.sight === thisGamer.#maxSight && !unit.sightDirections ) || unit.getVisibleCells().includes( cell ) );
         } );
     }
     look( round ) { // Updates what the units of this gamer can see after a round, and marks all the cells and all the holes in sight //
@@ -767,6 +772,10 @@ class Gamer { // A gamer represents one participant of the game. Different gamer
             for ( let visibleCell of unit.getVisibleCells() ) visibleCell.visitingPlayers[ this.id ] = true;
             for ( let visibleHole of unit.getVisibleHoles() ) visibleHole.visitingPlayers[ this.id ] = true;
         }
+    }
+    completeProperties( playerProperties ) { // Gives the initial value to all the properties that this gamer does not have yet //
+        console.assert( playerProperties, "Null argument found on method", this, playerProperties );
+        for ( let name in playerProperties ) this.properties[ name ] ??= playerProperties[ name ].initial;
     }
     setHoldIntents() { // Puts all the units of this gamer on hold //
         for ( let unitId in this.units ) {
@@ -905,6 +914,7 @@ class Game { // Represents one game: its map, its players, and all the units //
     static addNewPlayer( game, player, playerIndex ) { // Adds a player to a game, together with its first unit. Without an index, it is the neutral player //
         console.assert( game && player, "Null argument found on function", game, player );
         game.players[ player.id ] = player;
+        player.completeProperties( game.module.playerProperties );
 
         // The competing players get their faction by order of seat //
         if ( Number.isInteger(playerIndex) && playerIndex >= 0 && playerIndex < orderedFactions.length ) {
@@ -986,6 +996,7 @@ class Game { // Represents one game: its map, its players, and all the units //
         this.sight = gameModule.rules.find( function( rule ) { return rule instanceof Sight; } );
         this.tuning = { ...gameModule.getTuning(), ...this.tuning };
         if ( this.#currentRound ) this.#currentRound.tuning = this.tuning;
+        for ( let playerId in this.players ) this.players[ playerId ].completeProperties( gameModule.playerProperties );
     }
     setPosition( position ) { // Replaces all the units and all the holes, before the first round. If the position is not possible, it throws an error //
         console.assert( position && this.roundCounter === 0, "Invalid argument found on method", this, position );
@@ -1021,6 +1032,14 @@ class Game { // Represents one game: its map, its players, and all the units //
             player.addUnit( unit );
             this.units[ unit.id ] = unit;
         }, this );
+
+        // The players can have some properties too //
+        for ( let playerId in position.playerProperties ) {
+            let player = this.players[ playerId ];
+            if ( !player ) throw new Error( "There is no player " + playerId );
+            for ( let name in position.playerProperties[ playerId ] ) this.module.checkPlayerProperty( name, position.playerProperties[ playerId ][ name ] );
+            Object.assign( player.properties, position.playerProperties[ playerId ] );
+        }
     }
     mirrorPlayers() { // Gives a mirrored view to half of the players (on average), so that nobody can take advantage of the difference between left and right //
         for ( let playerId in this.players ) {

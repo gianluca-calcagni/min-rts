@@ -1,6 +1,6 @@
 # 10. Shared capture
 
-*2026-12-30. The model was not adopted, but it explains why the cooperative models are weak.*
+*2026-12-30. One model trained, not adopted, but it explains why the cooperative models are weak.*
 
 ## Question
 In [9. Necessary friends](../9-necessary-friends/README.md) the units cooperated, but the model played worse. The suspicion was that a capture created reward from nothing, because everybody who was necessary earned the full amount. Is it true?
@@ -51,4 +51,6 @@ The cooperative models gather the neutral units more than twice as slowly, even 
 The model was trained once, and some of the differences between experiments 9 and 10 can be due to chance. Moreover, the reward of this model did not have the mistake that was found later in the others, and the models without it are weaker even when they do not cooperate: see [14. Equal trainings](../14-equal-trainings/README.md).
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the root of the project, `git apply experiments/10-shared-capture/changes.patch`, then from the folder `python`, `python -m minrts.train_ppo --output recordings/shared-capture rules=../experiments/7-ideas-for-rules/majority.js`: 250 epochs, 52 minutes at low priority on a busy computer. The scripts that measured the behaviours are not published yet.

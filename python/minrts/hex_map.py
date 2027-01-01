@@ -33,6 +33,11 @@ class HexMap:
         """The cell at some coordinates, even if they are beyond the edges."""
         return next((x + dx, y + dy) for dx, dy in self._returns if self.is_inside(x + dx, y + dy))
 
+    def get_distance(self, start: tuple, end: tuple) -> int:
+        """The number of steps between two cells, across the edges too, as if there were no holes."""
+        x, y = self.get_cell(end[0] - start[0], end[1] - start[1])
+        return min(max(abs(x + dx), abs(y + dy), abs(x + dx + y + dy)) for dx, dy in self._returns)
+
     def get_cells(self) -> list:
         """All the cells, always in the same order."""
         side = range(1 - self.length, self.length)

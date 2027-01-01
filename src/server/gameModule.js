@@ -14,8 +14,10 @@ class GameModule { // A valid module, ready to be played. It never changes: when
     version;        // number of its version. It grows when the old results cannot be compared with the new ones
     options;        // map: name → option of the rules, in the same format as GameSettings.Option
     unitProperties; // map: name → what the units have in this module: { values, isDirection }
+    playerProperties; // map: name → what the players have in this module, always a number: { title, initial, levels }
     rules;          // list of the Rule that resolve each round, and of the Sight of the units
     canStep;        // function that receives a unit and an adjacent cell, and tells if the unit could go there at once
+    getOrdersLimit; // function that receives a player, and tells how many of its units can do something else than holding in the next round
     tactics;        // map: name → function that recognises a tactic when a unit is captured. See TacticFinder
     rewards;        // map: name → function that tells how much a unit has earned in a round, during a training: it receives the unit and a RoundReview
     defaultReward;  // name of the reward of whoever does not choose any, or null
@@ -41,7 +43,9 @@ class GameModule { // A valid module, ready to be played. It never changes: when
         this.version = definition.version || 1;
         this.options = { ...base?.options, ...definition.options };
         this.unitProperties = { ...base?.unitProperties, ...definition.unitProperties };
+        this.playerProperties = { ...base?.playerProperties, ...definition.playerProperties };
         this.canStep = definition.canStep || base?.canStep || function() { return true; };
+        this.getOrdersLimit = definition.getOrdersLimit || base?.getOrdersLimit || function() { return Infinity; };
         this.tactics = { ...base?.tactics, ...definition.tactics };
         this.rewards = { ...base?.rewards, ...definition.rewards };
         this.defaultReward = definition.defaultReward || base?.defaultReward || null;
@@ -55,6 +59,10 @@ class GameModule { // A valid module, ready to be played. It never changes: when
         this.rules = definition.getRules ? definition.getRules( baseRules ) : baseRules;
         if ( !Array.isArray( this.rules ) || !this.rules.some( function( rule ) { return rule instanceof Rule; } ) || !this.rules.every( function( rule ) { return rule instanceof Rule || rule instanceof Sight; } ) ) throw new Error( "The rules must be a list of Rule and Sight" );
         if ( this.rules.filter( function( rule ) { return rule instanceof Sight; } ).length !== 1 ) throw new Error( "The rules must contain exactly one Sight" );
+        for ( let name in this.playerProperties ) {
+            let { title, initial, levels } = this.playerProperties[ name ];
+            if ( !title || !Number.isFinite( initial ) || !Array.isArray( levels ) || !levels.every( Number.isFinite ) ) throw new Error( "The property " + name + " of the players must have a title, an initial value and a list of levels" );
+        }
         if ( ( this.defaultReward !== null || Object.keys( this.rewards ).length > 0 ) && !Object.hasOwn( this.rewards, this.defaultReward ) ) throw new Error( "The default reward must be one of the rewards" );
     }
 
@@ -143,6 +151,9 @@ class GameModule { // A valid module, ready to be played. It never changes: when
                 for ( let unitId in game.units ) {
                     for ( let name in this.unitProperties ) this.checkProperty( name, game.units[ unitId ].properties[ name ] );
                 }
+                for ( let playerId in game.players ) {
+                    for ( let name in this.playerProperties ) this.checkPlayerProperty( name, game.players[ playerId ].properties[ name ] );
+                }
                 for ( let name in this.rewards ) {
                     for ( let unitId in game.units ) {
                         if ( review.getOwner( game.units[ unitId ] ).faction !== Faction.Neutral ) this.getReward( name, game.units[ unitId ], review );
@@ -170,6 +181,10 @@ class GameModule { // A valid module, ready to be played. It never changes: when
         if ( !Object.hasOwn( this.unitProperties, name ) ) throw new Error( "The units have no property called " + name );
         if ( value !== null && !this.unitProperties[ name ].values.includes( value ) ) throw new Error( "The property " + name + " cannot be " + value );
     }
+    checkPlayerProperty( name, value ) { // Throws an error if a player cannot have such a property //
+        if ( !Object.hasOwn( this.playerProperties, name ) ) throw new Error( "The players have no property called " + name );
+        if ( !Number.isFinite( value ) ) throw new Error( "The property " + name + " must be a number, not " + value );
+    }
     getReward( name, unit, review ) { // Gets how much a unit has earned in the round under review, or throws an error if it is not a number //
         console.assert( Object.hasOwn( this.rewards, name ) && unit && review, "Invalid argument found on method", this, name, unit, review );
         let reward = this.rewards[ name ]( unit, review );
@@ -188,7 +203,8 @@ class GameModule { // A valid module, ready to be played. It never changes: when
             title: this.title,
             styles: this.styles,
             instructions: this.instructions,
-            unitProperties: this.unitProperties
+            unitProperties: this.unitProperties,
+            playerProperties: this.playerProperties
         };
     }
 }

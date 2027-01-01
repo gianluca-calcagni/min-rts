@@ -187,6 +187,7 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
         let rng = new SeededRandom( seed );
         function createMap() { return new Map( FairnessCheck.MAP_LENGTH, Map.Shape.Rhombus ); }
         let originalMap = createMap();
+        function getChangedText( cells ) { return cells.map( function( cell ) { return String( change( cell ) ); } ).sort().join( " " ); }
         function change( cell ) { return getCoords ? originalMap.getCanonicalCoords( ...getCoords( cell.x, cell.y ) ) : [ cell.x, cell.y ]; }
 
         // Decide where the holes and the units are //
@@ -222,9 +223,14 @@ class FairnessCheck { // Checks if some rules are fair: the same situation, seen
             let areEqual = units.every( function( { unit, changedUnit } ) {
                 let seat = Number( unit.currentPlayer.id.slice( 1 ) ) - 1;
                 if ( changedGame.lastRound.intents[ changedUnit.id ].outcome !== game.lastRound.intents[ unit.id ].outcome ) return false;
-                return changedUnit.sight === unit.sight && changedUnit.currentCell === changedGame.map.getCell( ...change( unit.currentCell ) ) && changedUnit.currentPlayer.id === "p" + ( ( getSeat ? getSeat( seat ) : seat ) + 1 );
+                if ( getChangedText( unit.getVisibleCells() ) !== changedUnit.getVisibleCells().map( function( cell ) { return cell.id; } ).sort().join( " " ) ) return false;
+                return changedUnit.currentCell === changedGame.map.getCell( ...change( unit.currentCell ) ) && changedUnit.currentPlayer.id === "p" + ( ( getSeat ? getSeat( seat ) : seat ) + 1 );
             } );
             if ( !areEqual ) return false;
+            let haveSameProperties = Object.values( game.players ).every( function( player, seat ) {
+                return JSON.stringify( player.properties ) === JSON.stringify( Object.values( changedGame.players )[ getSeat ? getSeat( seat ) : seat ].properties );
+            } );
+            if ( !haveSameProperties ) return false;
         }
         return true;
     }
@@ -261,7 +267,7 @@ class Laboratory { // Tries a module //
 
         while ( result.winner === null && result.roundsNumber < maxRounds ) {
             // All the teams decide before anybody moves //
-            teams.flatMap( function( { plan, team } ) { return [ ...plan( team ) ]; } ).forEach( function( [ unit, cell ] ) { unit.setTargetIntent( cell ); } );
+            teams.flatMap( function( { plan, team } ) { return [ ...team.getPossibleOrders( plan( team ) ) ]; } ).forEach( function( [ unit, cell ] ) { unit.setTargetIntent( cell ); } );
             let previousUnits = controller.buildUnitRecords();
             controller.playNextRound();
             teams.forEach( function( { team } ) { team.look(); } );

@@ -5,12 +5,13 @@ The games are played by the JS engine (see game_batch.py), so the rules are thos
 module chosen with the option "module", or those of the standard game.
 
 Usage (from the folder python/):
-    python -m minrts.train_ppo --epochs 250 --output recordings/baseline
-    python -m minrts.train_ppo --output recordings/facing module=facing
+    python -m minrts.train_ppo --name my-model
+    python -m minrts.train_ppo --name narrow-front module=facing front=1
 
-The arguments without dashes are the options of the server (see README.md). The folder of
-the results contains the model, the metrics, a copy of the modules, some games of the final
-model, and one folder for each checkpoint, with the model and a game of that moment.
+The arguments without dashes are the options of the server (see README.md). The results are
+in the folder modules/<module>/trainings/<name>/: the model, the metrics, a copy of the
+modules, some games of the final model, and one folder for each checkpoint, with the model
+and a game of that moment.
 """
 
 import argparse
@@ -23,9 +24,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from . import REPOSITORY
 from .game_batch import OVER, PLAYING, VICTORY, GameBatch
-from .modules import copy_modules
+from .modules import MODULES, copy_modules, get_training_folder
 from .policy import ActorCritic
 from .rollout import Experience, collect
 
@@ -88,12 +88,12 @@ def train(output: str, options: dict, epochs: int, games: int, workers: int, rou
           checkpoint_every: int, evaluation_games: int, final_games: int) -> ActorCritic:
     """Train a new model. Everything about it is saved into the output folder."""
     if os.path.exists(os.path.join(output, "ppo_model.pt")):
-        raise SystemExit(f"There is already a trained model in {output}. Choose another folder with --output")
+        raise SystemExit(f"There is already a trained model in {output}. Choose another name")
     os.makedirs(output, exist_ok=True)
     options = {"players": DEFAULT_PLAYERS, "seed": 1, **options}
     evaluation_options = {**options, "seed": 90_000_000}  # never seen during the training
     modules = os.path.abspath(os.path.join(output, "modules"))
-    copy_modules(options.get("modules", os.path.join(REPOSITORY, "modules")), modules)
+    copy_modules(options.get("modules", MODULES), modules)
     published_options = {name: value for name, value in options.items() if name != "modules"}  # no local path
     options["modules"] = evaluation_options["modules"] = modules
 
@@ -134,7 +134,7 @@ def train(output: str, options: dict, epochs: int, games: int, workers: int, rou
 def main():
     parser = argparse.ArgumentParser(description="Train a MIN-RTS player")
     parser.add_argument("options", nargs="*", metavar="option=value", help="options of the server, such as length=9")
-    parser.add_argument("--output", default="recordings", help="folder of the results")
+    parser.add_argument("--name", required=True, help="name of this training: its folder is modules/<module>/trainings/<name>/")
     parser.add_argument("--epochs", type=int, default=250)
     parser.add_argument("--games", type=int, default=128, help="games at the same time")
     parser.add_argument("--workers", type=int, default=4, help="processes that play the games")
@@ -152,10 +152,11 @@ def main():
     if not all("=" in option for option in args["options"]):
         parser.error("write each option of the server as name=value")
     args["options"] = dict(option.split("=", 1) for option in args["options"])
-    train(**args)
-    print(f"The results are in {args['output']}. To play against this model in the browser, "
-          f"run: python -m minrts.export_model {os.path.join(args['output'], 'ppo_model.pt')} "
-          f"--module {args['options'].get('module', 'standard')}")
+    module = args["options"].get("module", "standard")
+    output = get_training_folder(module, args.pop("name"), args["options"].get("modules", MODULES))
+    train(output, **args)
+    print(f"The results are in {output}. To play against this model in the browser, copy its "
+          f"ppo_model.pt to the folder of the module, then run: python -m minrts.export_model {module}")
 
 
 if __name__ == "__main__":

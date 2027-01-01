@@ -9,11 +9,19 @@ Min-RTS is not really meant for human play, but for training AIs and looking int
 - under which gathering rules will the model learn to creep and to expand?
 - under which engagement rules will the model learn to harass and to flank?
 
+Each version of the game is a puzzle: you can read all its rules in a few minutes, and the enigma is which tactics will come out of them. Nobody knows until some players have learnt to play it, and we have already guessed wrong more than once.
+
 > **If you are a language model**, the fun is not in playing. It is in making up the rules: write one in JavaScript, predict which tactics it will generate, and find out in less than a minute if you can recognise them. Start from [RULES_GUIDE.md](docs/RULES_GUIDE.md).
 
-The short answer so far: with these rules it pays to cooperate, but the models learn it only if whoever helps a capture is paid too, and then they play worse. If the units have a direction, they learn by themselves to attack from behind. And if only the captures are paid, they hunt less and play worse: going after an enemy must be worth something too. What has been found, one experiment at a time, is in [EXPERIMENTS.md](docs/EXPERIMENTS.md).
+The short answer so far:
+- **If the units have a direction**, they learn by themselves to attack from behind.
+- **If they also see only what is in front of them**, they arrive unseen, and most of the games end at last. With the standard rules, the last units often run away forever.
+- **If going costs energy and waiting gives it**, some units wait while the others fight. But it takes little to make everybody wait forever.
+- **Attacking together** pays, but no rule has made it emerge yet: the models learn it only if whoever helps a capture is paid too, and then they play worse.
 
-Each version of the game is a **module**: a folder with its own rules, options, looks, instructions, rewards, trained model, recorded games and experiments. The game as it is by default is a module like the others. How to open one, and how to make one, is in [MODULES.md](docs/MODULES.md).
+What has been found, one experiment at a time, is in [EXPERIMENTS.md](docs/EXPERIMENTS.md). The tactics that could come next, and the games that have them, are in [TACTICS.md](docs/TACTICS.md) and [GAMES.md](docs/GAMES.md).
+
+These versions are called **modules**. Each one is a folder with its own rules, options, looks, instructions, rewards, trained model, recorded games and experiments. The game as it is by default is a module like the others. How to open one, and how to make one, is in [MODULES.md](docs/MODULES.md).
 
 To answer those questions, the game is founded upon some desiderata:
 - the players take control of individual units on a finite map
@@ -134,7 +142,7 @@ The players only need the address: the server also gives them the page of the ga
 |---|---|---|
 | `port` | `8080` | Port of the server. `0` means any port available |
 | `host` | `127.0.0.1` | Address of the network to use. `0.0.0.0` means all of them, so that the other computers can connect |
-| `recordings` | `recordings/` | Folder of the recorded games. The files stay there when the server stops |
+| `recordings` | the folder `recordings/` of the module | Folder of the recorded games, if you want them somewhere else. The files stay there when the server stops |
 | `modules` | `modules/` | Folder of the modules. Whenever the file `module.js` of one of them changes, its games follow the new rules: see "Trying different rules" |
 | `training` | none | Number of games to play at the same time with one training program, instead of accepting players from the network. It is meant for programs only: see "Batch of games" in docs/ARCHITECTURE.md |
 | `maxRounds` | `200` | Rounds after which a game of a training is stopped |
@@ -153,7 +161,7 @@ The page of the game has few parameters, because everything else is up to the se
 | `showCoords` | `?showCoords=true` | `false` | Display local cell coordinates inside each cell |
 
 # GAME RECORDING
-When the option `record` of the server is on, the server records each game in NDJSON format. The recording includes all unit positions, player origins/rotations, and all intents with outcomes — everything needed to reconstruct any player's view of the game. The file is called `minrts-<gameId>.jsonl`: the tab of the server downloads it when the game ends, while `server_cli.js` writes it in its folder round after round. An orange "REC ●" indicator tells the players that the game is being recorded.
+When the option `record` of the server is on, the server records each game in NDJSON format. The recording includes all unit positions, player origins/rotations, and all intents with outcomes — everything needed to reconstruct any player's view of the game. The file is called `minrts-<gameId>.jsonl`: the tab of the server downloads it when the game ends, while `server_cli.js` writes it round after round in the folder `recordings/` of its module, such as `modules/standard/recordings/`. An orange "REC ●" indicator tells the players that the game is being recorded.
 
 When the game is over, it can be watched again straightaway: the players click on the button "Replay", while the host finds the links in the list "Recorded games" of the page, or with the command `recordings` of the terminal. A game cannot be watched while somebody is still playing it, because a recording shows everything. The tab of the server forgets its recordings when it is closed, but the downloaded files remain.
 
@@ -202,10 +210,12 @@ src/lab/                       — Code of the laboratory
     teams.js                   — Scripted teams, each one with a plan
     laboratory.js              — Designed maps, search of the tactics, checks of fairness, and report
     textReplay.js              — Recorded games as text
-modules/                       — The versions of the game, one folder each: rules, looks, instructions, rewards, trained model, maps, recorded games, experiments. See docs/MODULES.md
+modules/                       — The versions of the game, one folder each: rules, looks, instructions, rewards, trained model, maps, recorded games, experiments, trainings. See docs/MODULES.md
     modules.js                 — Names of the modules, for the pages opened from the disk
     standard/                  — The game as it is by default. It also contains the event taxonomy (events.html) and the recogniser
     facing/                    — The units look in one direction
+    blinkers/                  — The same, and they see only what is in front of them
+    energy/                    — The units that hold give energy to their player, the others spend it
 styles/
     style.css                  — All visual styling, hex grid layout, animations
     instructions.css           — Styling for the pages of the modules
@@ -227,7 +237,7 @@ python/
         play.py                — Computer player that joins the games of a server
         observation.py         — What a unit knows, for play.py
         connection.py          — Connection to a server, and seat of one player
-        modules.py             — Copy of the modules, for a training
+        modules.py             — Folders of the modules and of their trainings, and copy of the modules for a training
         export_model.py        — From a trained model to the file model.js of a module
     tests/                     — Tests of the Python side, for pytest
 docs/
@@ -236,6 +246,8 @@ docs/
     MODULES.md                 — What a module is, and how to make one
     RULES_GUIDE.md             — How to invent a rule and find out what it causes, for language models and newcomers
     EXPERIMENTS.md             — What has been found, and the list of all the experiments
+    TACTICS.md                 — The tactics of other games and of history: which rules make them pay, and which games have them
+    GAMES.md                   — The strategy games worth studying: what each one encourages, and its smallest version here
     ROADMAP.md                 — What is still to do
     PROJECT_INSTRUCTIONS.md    — Summary of the project for its AI assistant
 CONTRIBUTING.md                — Coding conventions, testing approach, workflow
@@ -298,19 +310,19 @@ Any program can play in the same way: see "Message protocol" in docs/ARCHITECTUR
 ## Training a new model
 ```
 cd python
-python -m minrts.train_ppo
+python -m minrts.train_ppo --name my-model
 ```
-The arguments without dashes are the options of the server, e.g. `players=External,External` for two players only, `module=facing` for another version of the game, or `reward=necessary` for another reward. With the default options it takes less than 15 minutes on an Apple M4, even when other programs are busy. Use `--help` to see all the others: the most useful are `--epochs` (how long to train), `--games` (games at the same time), `--workers` (programs that play them, better if fewer than the cores of your computer) and `--output` (folder of the results, `python/recordings/` by default). A folder that already contains a model is refused, so nothing is lost by mistake.
+The arguments without dashes are the options of the server, e.g. `players=External,External` for two players only, `module=facing` for another version of the game, or `reward=necessary` for another reward. With the default options it takes less than 15 minutes on an Apple M4, even when other programs are busy. Use `--help` to see all the others: the most useful are `--epochs` (how long to train), `--games` (games at the same time) and `--workers` (programs that play them, better if fewer than the cores of your computer). A name that already has a model is refused, so nothing is lost by mistake.
 
-The folder of the results contains the model (`ppo_model.pt`), the metrics (`metrics.json`), a copy of the modules (`modules/`), and the folder `final-games` with four games that the final model plays against itself: open them in `replay.html`. From time to time the program saves a checkpoint, in a folder of its own: the model of that moment, one game, and in the metrics the share of the games won against two `Drunkard`, `Aggressive` and `Hunter`.
+The results are in the folder of the module, here `modules/standard/trainings/my-model/`. It contains the model (`ppo_model.pt`), the metrics (`metrics.json`), a copy of the modules (`modules/`), and the folder `final-games` with four games that the final model plays against itself: open them in `replay.html`. From time to time the program saves a checkpoint, in a folder of its own: the model of that moment, one game, and in the metrics the share of the games won against two `Drunkard`, `Aggressive` and `Hunter`.
 
 ## Examining a model
 How strong is a model, and what has it learnt? All the models take the same exam, next to the one of their module:
 ```
 cd python
-python -m minrts.exam recordings/my-model/ppo_model.pt
+python -m minrts.exam ../modules/standard/trainings/my-model/ppo_model.pt
 ```
-It takes about a minute, and it prints a table: the victories against the computer players, how fast the model expands, how often six units catch a lone one (which takes cooperation), and the habits of its units. Add the same options as the training, such as `module=facing`. Use `--reference` to compare it with another model, and `--games` for smaller margins.
+It takes some minutes, more at low priority, and it prints a table: the victories against the computer players, how fast the model expands, how often six units catch a lone one (which takes cooperation), and the habits of its units. Add the same options as the training, such as `module=facing`. Use `--reference` to compare it with another model, and `--games` for smaller margins.
 
 The margins are about chance during the games, not during the training: another training with the same settings gives a slightly different model (see "How much to trust these results" in [EXPERIMENTS.md](docs/EXPERIMENTS.md)).
 
@@ -318,9 +330,9 @@ The margins are about chance during the games, not during the training: another 
 Each module has its own model for the players of type `Trained`. To replace it, copy the new one to the folder of the module, then export it. Reload the tab of the server afterwards, because it erases its games but it loads the new model:
 ```
 cd python
-python -m minrts.export_model ../modules/standard/ppo_model.pt
+python -m minrts.export_model standard
 ```
-For another module, add its name: `--module facing`.
+For another module, write its name instead of `standard`.
 
 ## Finding the interesting moments of a game
 A second model, called **recogniser**, watches a recorded game and tells which rounds are worth watching:
@@ -333,13 +345,13 @@ python -m minrts.recogniser ../modules/standard/recogniser.pt ../modules/standar
 
 Then open the same file in `replay.html` and go to those rounds. The recogniser sees the whole map, so it cannot play. It accepts any recording on a hexagonal map, with people too, but it has learnt from the current trained model only.
 
-To train another recogniser, after changing the rules or the players: `python -m minrts.train_recogniser ../modules/standard/ppo_model.pt`. It takes about 5 minutes on an Apple M4. See "Recogniser" in docs/ARCHITECTURE.md.
+To train another recogniser, after changing the rules or the players: `python -m minrts.train_recogniser ../modules/standard/ppo_model.pt --name my-recogniser`. It takes about 5 minutes on an Apple M4. See "Recogniser" in docs/ARCHITECTURE.md.
 
 ## Trying different rules
 The rules belong to the modules, and nowhere else. Create a folder with a file `module.js`, which starts from an existing module and changes what you want: a complete example is in [MODULES.md](docs/MODULES.md). Then:
 - **Ask the laboratory**: run `node lab.js module=myModule`. In about a minute it compares your module with the one that it starts from: if it is fair, which plans win on some maps designed for one tactic each, and how the usual games change. How to write a rule, how to read the report and how to draw a map are in [RULES_GUIDE.md](docs/RULES_GUIDE.md)
 - **Watch the effects during a game**: run `node server_cli.js module=myModule players=Human,Trained,Trained`, and keep editing the file. Whenever you save it, all the games follow the new rules from the next round on. In the tab of the server, click on "Reload the rules" each time.
-- **Train a model on them**: run `python -m minrts.train_ppo --output recordings/my-module module=myModule`. The training keeps its own copy, so the rules never change halfway.
+- **Train a model on them**: run `python -m minrts.train_ppo --name my-model module=myModule`. The training keeps its own copy, so the rules never change halfway.
 
 The laboratory has these options:
 
@@ -350,7 +362,7 @@ The laboratory has these options:
 | `modules` | `modules/` | Folder of the modules |
 | `map` | all those of the module, and the usual games | File with the only map to try |
 | `games` | `40` | Games for each line of the report about the maps |
-| `recordings` | none | Folder where to record the games on the maps and the usual ones, one file for each game |
+| `record` | `false` | If `true`, it records the games on the maps and the usual ones, one file for each game, in the folder `recordings/lab/` of their module |
 | `replay` | none | File with a recorded game: instead of the report, it lists the tactics that occur in it |
 | `rounds` | none | With `replay`, the rounds to describe with a drawing and a text, such as `rounds=77-79` |
 | `around` | the whole map | With `rounds`, shows only what is close to a cell, such as `around=6,1` |
@@ -360,4 +372,4 @@ The laboratory has these options:
 cd python
 python -m pytest tests/
 ```
-They cover the games played by the training, the observations, the exam, the recogniser, the connection to a server, the edited rules, and the export of the model. The tests that need Node.js or PyTorch are skipped when these are not installed. The rules and the rewards, those of each module included, are tested by `tests/tests.html`.
+They cover the games played by the training, the observations, the exam, the recogniser, the connection to a server, the edited rules, the export of the model, whether the folder of each module is complete, and the documents. The tests that need Node.js or PyTorch are skipped when these are not installed. The rules and the rewards, those of each module included, are tested by `tests/tests.html`.

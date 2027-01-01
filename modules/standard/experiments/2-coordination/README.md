@@ -1,6 +1,6 @@
 # 2. Coordination
 
-*2026-12-29. A test, without any training.*
+*2026-12-29. Tests without any training.*
 
 ## Question
 The baseline does not cooperate. Is it because the rules do not reward cooperation, because the units see too little, or because of the training?
@@ -37,4 +37,6 @@ None, because nobody learns.
 - So the obstacle is in the training. The first suspect is the reward, which pays the attackers only: see [4. Shared reward](../4-shared-reward/README.md).
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 The maps: `node lab.js`. The hunts were played by a script that is not published yet.

@@ -227,6 +227,9 @@
     font-style: normal;
     font-weight: 600;
 }
+#statsElement > strong.is-loss { /* a warning about a number, which does not move it */
+    margin-left: 0;
+}
 #statsElement > .is-gain {
     color: var(--color-gain);
 }
@@ -264,9 +267,17 @@
     white-space: nowrap;
 }
 
-/* Units of each player (replay.html). The factions have the same colours as on the board */
+/* Units of each player (replay.html). The factions have the same colours as on the board.
+   In a narrow window they take two lines, so that no player is hidden */
+#perspectiveElement ~ #statsElement {
+    max-height: 100%;
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: normal;
+}
 #statsElement > span {
-    margin-right: 16px;
+    display: inline-block;
+    margin-right: 12px;
 }
 #statsElement > .is-self         { color: var(--color-self); }
 #statsElement > .is-first-enemy  { color: var(--color-first-enemy); }

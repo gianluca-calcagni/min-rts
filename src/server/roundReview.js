@@ -11,6 +11,7 @@ class RoundReview { // Reviews the rounds of one game, one after the other. It n
     captures;       // list of the captures of the round: { unit, cell, winner, loser, attackers }. The loser is null if the unit was neutral. The attackers are all the units of the winner that wanted its cell
     #game;          // the Game
     #notes = {};    // map: unitId → { owner, cell, properties }, as they were before the round
+    #playerNotes;   // map: playerId → properties of the player, as they were before the round
     #gains;         // map: playerId → units gained during the round. The neutral player is not there
     #stage = null;  // another Game with the same map and the same players, where a round can be played again. It is created only when somebody needs it
 
@@ -23,6 +24,7 @@ class RoundReview { // Reviews the rounds of one game, one after the other. It n
     // METHODS //
     start() { // Takes note of the units. To be called before each round //
         this.#notes = {};
+        this.#playerNotes = Object.fromEntries( Object.values( this.#game.players ).map( function( player ) { return [ player.id, { ...player.properties } ]; } ) );
         for ( let unitId in this.#game.units ) {
             let unit = this.#game.units[ unitId ];
             this.#notes[ unitId ] = { owner: unit.currentPlayer, cell: unit.currentCell, properties: { ...unit.properties } };
@@ -65,11 +67,12 @@ class RoundReview { // Reviews the rounds of one game, one after the other. It n
     }
     isNecessary( unit, capture ) { // Checks if a capture would have failed without one of the units, by playing the round again without it //
         console.assert( unit && capture, "Null argument found on method", this, unit, capture );
-        /* This idea is known as difference rewards (Wolpert and Tumer). It works with any rule that looks only at the round and at the units */
+        /* This idea is known as difference rewards (Wolpert and Tumer). It works with any rule that looks only at the round, at the units and at the players */
         if ( unit === capture.unit ) return false;
         let stage = this.#stage ||= this.#createStage();
         let players = Object.values( this.#game.players ), stagePlayers = Object.values( stage.players );
         let unitIds = Object.keys( this.#notes ).filter( function( unitId ) { return unitId !== unit.id; } );
+        players.forEach( function( player, index ) { stagePlayers[ index ].properties = { ...this.#playerNotes[ player.id ] }; }, this );
         stage.setPosition( { units: unitIds.map( function( unitId ) {
             let { owner, cell, properties } = this.#notes[ unitId ];
             return { x: cell.x, y: cell.y, playerId: stagePlayers[ players.indexOf( owner ) ].id, properties: properties };

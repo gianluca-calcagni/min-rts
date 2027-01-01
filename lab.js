@@ -9,7 +9,7 @@
 //   node lab.js module=facing                      compare a module with the one that it starts from
 //   node lab.js module=facing front=3              the same, with other options
 //   node lab.js module=facing map=myMap.txt        try only one map
-//   node lab.js map=modules/standard/maps/pincer.txt games=3 recordings=recordings/lab    record the games too, so that they can be watched
+//   node lab.js map=modules/standard/maps/pincer.txt games=3 record=true    record the games too, so that they can be watched: see modules/standard/recordings/lab/
 //   node lab.js replay=modules/facing/recordings/hunt.jsonl                              list the tactics that occur in a recording
 //   node lab.js replay=modules/facing/recordings/hunt.jsonl rounds=76-78 around=-1,7     describe some rounds with a drawing, close to a cell or everywhere
 
@@ -23,7 +23,7 @@ const WHOLE_GAMES = { "Hunter": { gamesNumber: 20, maxRounds: 300 }, "Trained": 
 // FUNCTIONS //
 
 function readArguments( args ) { // Splits the arguments between those about this program and those about the rules. Both are maps from the name of an option to its text //
-    let options = { module: "", modules: MODULES_FOLDER, map: "", games: "40", recordings: "", replay: "", rounds: "", around: "" };
+    let options = { module: "", modules: MODULES_FOLDER, map: "", games: "40", record: "false", replay: "", rounds: "", around: "" };
     let tuningTexts = {};
     args.forEach( function( arg ) {
         let nameToText = GameSettings.parse( arg );
@@ -98,6 +98,7 @@ function printReplay( options ) { // Prints what happened in some rounds of a re
 function tryModule( options, tuningTexts ) { // Prints the whole report //
     let gamesNumber = Number( options.games );
     if ( !Number.isInteger( gamesNumber ) || gamesNumber < 1 ) throw new Error( "games must be a positive number" );
+    if ( ![ "true", "false" ].includes( options.record ) ) throw new Error( "record must be true or false" );
     let triedModule = getModule( options.module );
     for ( let name in tuningTexts ) {
         if ( !Object.hasOwn( triedModule.options, name ) ) throw new Error( "There is no option called \"" + name + "\". Choose from: " + [ ...Object.keys( options ), ...Object.keys( triedModule.options ) ].join( ", " ) );
@@ -119,7 +120,7 @@ function tryModule( options, tuningTexts ) { // Prints the whole report //
     }
     let laboratories = versions.map( function( { name, gameModule, tuning } ) {
         return { name: name, laboratory: new Laboratory( gameModule, function( gameName ) {
-            return options.recordings ? createRecorder( options.recordings, name.replaceAll( " ", "-" ) + "-" + gameName ) : null;
+            return options.record === "true" ? createRecorder( path.join( options.modules, gameModule.name, "recordings", "lab" ), name.replaceAll( " ", "-" ) + "-" + gameName ) : null;
         }, tuning ) };
     } );
     laboratories.forEach( function( { name, laboratory } ) {

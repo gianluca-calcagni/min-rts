@@ -44,44 +44,56 @@ class FileRecorder { // Records one game into a file. Each round is written stra
     }
 }
 
-class FolderArchive { // Keeps the recordings in a folder, one file for each game //
+class ModuleArchive { // Keeps each recording in the folder of its module, one file for each game //
     // INSTANCE PROPERTIES //
-    #folder; // path of the folder
+    #modulesFolder; // path of the folder of the modules
+    #folder;        // path of the only folder to use, whatever the module is. It is empty if there is none
 
     // STATIC PROPERTIES //
     static FILE_PATTERN = /^minrts-([0-9a-f-]+)\.jsonl$/; // names of the files, containing the IDs of the games
 
     // CONSTRUCTOR //
-    constructor( folder ) {
-        console.assert( folder, "Null argument found on constructor", folder );
+    constructor( modulesFolder, folder = "" ) {
+        console.assert( modulesFolder, "Null argument found on constructor", modulesFolder );
+        this.#modulesFolder = modulesFolder;
         this.#folder = folder;
     }
 
     // METHODS //
-    createRecorder( gameId ) { // Starts a new recording //
-        console.assert( gameId, "Null argument found on method", this, gameId );
-        fs.mkdirSync( this.#folder, { recursive: true } );
-        return new FileRecorder( path.join( this.#folder, "minrts-" + gameId + ".jsonl" ) );
+    #getFolder( moduleName ) { // Gets the path of the folder with the recordings of a module //
+        return this.#folder || path.join( this.#modulesFolder, moduleName, "recordings" );
+    }
+    #getFiles() { // Gets the paths of all the recordings. The games to watch that come with a module have another name, so they are not here //
+        let folders = this.#folder ? [ this.#folder ] : fs.readdirSync( this.#modulesFolder ).map( this.#getFolder, this );
+        return folders.filter( fs.existsSync ).flatMap( function( folder ) {
+            return fs.readdirSync( folder ).filter( function( fileName ) {
+                return ModuleArchive.FILE_PATTERN.test( fileName );
+            } ).map( function( fileName ) { return path.join( folder, fileName ); } );
+        } );
+    }
+    createRecorder( gameId, moduleName ) { // Starts a new recording //
+        console.assert( gameId && moduleName, "Null argument found on method", this, gameId, moduleName );
+        let folder = this.#getFolder( moduleName );
+        fs.mkdirSync( folder, { recursive: true } );
+        return new FileRecorder( path.join( folder, "minrts-" + gameId + ".jsonl" ) );
     }
     getRecordings() { // Gets the list of all the recordings, from the most recent: { gameId, time } //
-        if ( !fs.existsSync( this.#folder ) ) return [];
-        return fs.readdirSync( this.#folder ).filter( function( fileName ) {
-            return FolderArchive.FILE_PATTERN.test( fileName );
-        } ).map( function( fileName ) {
-            let stats = fs.statSync( path.join( this.#folder, fileName ) );
-            return { gameId: fileName.match( FolderArchive.FILE_PATTERN )[ 1 ], time: stats.mtimeMs, size: stats.size };
-        }, this ).filter( function( recording ) {
+        return this.#getFiles().map( function( fileName ) {
+            let stats = fs.statSync( fileName );
+            return { gameId: path.basename( fileName ).match( ModuleArchive.FILE_PATTERN )[ 1 ], time: stats.mtimeMs, size: stats.size };
+        } ).filter( function( recording ) {
             return recording.size > 0; /* the server may have been stopped before the first round */
         } ).sort( function( a, b ) { return b.time - a.time; } );
     }
     read( gameId, onRead ) { // Gives the text of a recording to a function, or null if there is no such recording //
         console.assert( gameId && onRead, "Null argument found on method", this, gameId, onRead );
-        let fileName = "minrts-" + gameId + ".jsonl";
-        if ( !FolderArchive.FILE_PATTERN.test( fileName ) ) { /* anybody can connect to the server and ask for anything */
+        /* Anybody can connect to the server and ask for anything, so the ID is never used as a part of a path */
+        let foundName = this.#getFiles().find( function( fileName ) { return path.basename( fileName ) === "minrts-" + gameId + ".jsonl"; } );
+        if ( !foundName ) {
             onRead( null );
             return;
         }
-        fs.readFile( path.join( this.#folder, fileName ), "utf8", function( error, text ) { onRead( error ? null : text ); } );
+        fs.readFile( foundName, "utf8", function( error, text ) { onRead( error ? null : text ); } );
     }
 }
 
@@ -89,7 +101,7 @@ class FolderArchive { // Keeps the recordings in a folder, one file for each gam
 
 function readArguments( args ) { // Splits the arguments between those about this program and those about the games //
     console.assert( args, "Null argument found on function", args );
-    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: path.join( __dirname, "recordings" ), modules: MODULES_FOLDER, training: "", maxRounds: "200", positions: "", reward: "" };
+    let hostConfig = { port: "8080", host: "127.0.0.1", recordings: "", modules: MODULES_FOLDER, training: "", maxRounds: "200", positions: "", reward: "" };
     let settingTexts = {}; // the settings are checked all together, because some of them depend on the others
     args.forEach( function( arg ) {
         let nameToText = GameSettings.parse( arg );
@@ -124,6 +136,7 @@ function handleRequest( modulesFolder, request, response ) { // Gives the files 
 
     // Only the pages and what they need are available: not the hidden files, and not those in the other folders //
     let isValid = /^\/([\w-]+\.html|src\/(shared|client|server)\/[\w-]+\.js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2|modules\/[\w-]+\.js|modules\/[\w-]+\/([\w-]+\.(html|css|js)|(images|recordings)\/[\w-]+\.(gif|png|jsonl)))$/.test( url.pathname ) && ( request.method === "GET" || request.method === "HEAD" );
+    if ( /\/minrts-/i.test( url.pathname ) ) isValid = false; /* the games recorded by a server show everything, and they may still be in progress: whoever can watch them asks with a message */
     let fileName = url.pathname.startsWith( "/modules/" ) ? path.join( modulesFolder, url.pathname.slice( "/modules/".length ) ) : path.join( __dirname, url.pathname );
     fs.readFile( isValid ? fileName : __dirname, function( error, content ) {
         if ( !isValid || error ) {
@@ -192,7 +205,7 @@ function startTraining( hostConfig, settings ) { // Plays many games with one tr
     console.assert = function() {}; // the checks of the arguments would take almost half of the time
 
     let positions = hostConfig.positions ? GameBatch.readPositions( fs.readFileSync( hostConfig.positions, "utf8" ) ) : [];
-    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), new FolderArchive( hostConfig.recordings ), positions, hostConfig.reward );
+    let batch = new GameBatch( settings, getNumber( "training" ), getNumber( "maxRounds" ), new ModuleArchive( hostConfig.modules, hostConfig.recordings ), positions, hostConfig.reward );
     try {
         write( Buffer.from( JSON.stringify( batch.getDescription() ) + "\n" ) );
         while ( true ) {
@@ -226,7 +239,7 @@ function startServer( hostConfig, modulePaths, settings ) { // Accepts the playe
 
     const server = new GameServer( settings, function( text ) {
         print( new Date().toLocaleTimeString() + "  " + text );
-    }, new FolderArchive( hostConfig.recordings ) );
+    }, new ModuleArchive( hostConfig.modules, hostConfig.recordings ) );
     modulePaths.forEach( function( modulePath ) { watchModule( modulePath, server, print ); } );
 
     setInterval( function() { server.checkLatePlayers(); }, 1000 );

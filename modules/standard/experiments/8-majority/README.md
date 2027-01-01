@@ -1,6 +1,6 @@
 # 8. Majority
 
-*2026-12-30. The rule and the model were not adopted.*
+*2026-12-30. One model trained, not adopted. The rule became the default later, for other reasons: see "Rules of the game" in the decisions log of [ARCHITECTURE.md](../../../../docs/ARCHITECTURE.md).*
 
 ## Question
 If an attack needs more units than the defence, do the units learn to attack together, without any change to the reward?
@@ -44,4 +44,6 @@ The rule decides only the attacks against a defended unit, and they are too rare
 The model was trained once, and on a small difference such as 11 games against 8 nothing can be said.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the folder `python`, `python -m minrts.train_ppo --output recordings/majority rules=../experiments/7-ideas-for-rules/majority.js`: 250 epochs, 46 minutes at low priority on a busy computer. The scripts that measured the behaviours are not published yet.

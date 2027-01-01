@@ -1,6 +1,6 @@
 # 14. Equal trainings
 
-*2026-12-31. The models were not adopted: they are a measure of the chance between trainings.*
+*2026-12-31. Two models trained, not adopted: they are a measure of the chance between trainings.*
 
 ## Question
 How different are two models trained in the same way? Only the seed changes, so any difference is chance. A difference of this size between two models of other experiments proves nothing.
@@ -64,4 +64,4 @@ With the same uncertainty, the baseline still expands faster. It has learnt some
 - **What to try next**: the reward of today, plus the mistake written on purpose. If the strength comes back, the mistake was a useful lesson, and the question becomes which principle is behind it. **It was tried**, and the strength came back: see [15. The mistake on purpose](../15-mistake-on-purpose/README.md).
 
 ## How to repeat it
-From the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --output recordings/equal-training majority=false seed=10000001`, and the same with `seed=20000001`: 47 minutes each, two at a time, at low priority on a busy computer.
+From the folder `python`, `python -m minrts.train_ppo --checkpoint-every 125 --name seed-10000001 majority=false seed=10000001`, and the same with `20000001`: 47 minutes each, two at a time, at low priority on a busy computer.

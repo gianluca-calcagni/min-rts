@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — Blinkers — How To Play</title>
+        <link type="text/css" rel="stylesheet" href="../../styles/style.css" />
+        <link type="text/css" rel="stylesheet" href="../../styles/instructions.css" />
+    </head>
+    <body class="is-body instructions-body">
+
+        <header class="instructions-header">
+            <a href="../../index.html" class="instructions-back">← Back to game</a>
+            <h1>MIN RTS — Blinkers</h1>
+        </header>
+
+        <main class="instructions-main">
+
+            <section>
+                <h2>What is different</h2>
+                <p>
+                    Each piece looks in one direction, as in <a href="../facing/instructions.html">Facing</a>, and with one more rule:
+                    <strong>it sees only the cells where it can go at once</strong>. What happens at its sides and behind its back stays in the fog.
+                </p>
+                <ul class="instructions-nested-list">
+                    <li><strong>White light on the rim</strong>: where the piece looks. The cells that it sees are lit</li>
+                    <li><strong>To look elsewhere, turn</strong>: order the piece to go there. It spends the round to turn, then it sees what is there. If you only wanted to look, put it on hold afterwards</li>
+                    <li><strong>The pieces that have never moved</strong> have no direction yet, so they see all around</li>
+                    <li><strong>You see what all your pieces see</strong>: two of them can watch each other's back</li>
+                    <li><strong>You always know who has stopped your pieces</strong>, even if it was not in sight</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Its options</h2>
+                <table class="instructions-table">
+                    <thead>
+                        <tr><th>Option</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><code>depth</code></td><td>How many steps ahead a piece can see, 1 or 2.</td></tr>
+                        <tr><td><code>front</code></td><td>How many of the six cells around a piece are in front of it: 1, 3 or 5. It can go only there, and it can see only there.</td></tr>
+                        <tr><td><code>turn</code></td><td>How much a piece can turn in one round, in sixths of a circle. With 3 it can turn towards any direction at once.</td></tr>
+                    </tbody>
+                </table>
+            </section>
+
+        </main>
+
+        <footer class="instructions-footer">
+            <a href="../../index.html">← Back to game</a>
+            <p>
+                MIN-RTS is free software, released under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL v3</a> license, without any warranty. Copyright © 2026 Gianluca Calcagni. <a href="https://github.com/gianluca-calcagni/min-rts">Source code</a>
+            </p>
+        </footer>
+
+    </body>
+</html>

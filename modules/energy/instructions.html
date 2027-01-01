@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>MIN RTS — Energy — How To Play</title>
+        <link type="text/css" rel="stylesheet" href="../../styles/style.css" />
+        <link type="text/css" rel="stylesheet" href="../../styles/instructions.css" />
+    </head>
+    <body class="is-body instructions-body">
+
+        <header class="instructions-header">
+            <a href="../../index.html" class="instructions-back">← Back to game</a>
+            <h1>MIN RTS — Energy</h1>
+        </header>
+
+        <main class="instructions-main">
+
+            <section>
+                <h2>What is different</h2>
+                <p>
+                    Everything is as in <a href="../standard/instructions.html">the standard game</a>, with one more rule:
+                    <strong>your pieces share a stash of energy</strong>. You start with 2 points, and the header tells how many you have.
+                </p>
+                <ul class="instructions-nested-list">
+                    <li><strong>A piece on hold gives 1 point</strong> at the end of the round, unless it is captured. Any other piece can spend it</li>
+                    <li><strong>Any other order costs 1 point</strong>, even if it fails: moving, attacking, defending</li>
+                    <li><strong>If you order more than you can pay, you waste all your energy and nobody goes.</strong> Those pieces give you nothing in that round, then they stay on hold until you give them a new order</li>
+                    <li><strong>A journey costs 1 point for each step.</strong> The header counts the orders for the next round, with a warning if they are too many</li>
+                    <li><strong>Nobody knows the energy of the others</strong></li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Some advice</h2>
+                <ul class="instructions-nested-list">
+                    <li>Keep about half of your pieces on hold, better if they are far from your enemies</li>
+                    <li>Disturb the pieces that hold: if they must flee or fight, your enemy loses energy</li>
+                    <li>If you have only one piece, it can move every second round at most</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>Its options</h2>
+                <table class="instructions-table">
+                    <thead>
+                        <tr><th>Option</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><code>cap</code></td><td>If it is <code>true</code>, you can never have more energy than pieces: at the end of each round, whatever is above that is lost. It is <code>false</code> by default.</td></tr>
+                    </tbody>
+                </table>
+            </section>
+
+        </main>
+
+        <footer class="instructions-footer">
+            <a href="../../index.html">← Back to game</a>
+            <p>
+                MIN-RTS is free software, released under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL v3</a> license, without any warranty. Copyright © 2026 Gianluca Calcagni. <a href="https://github.com/gianluca-calcagni/min-rts">Source code</a>
+            </p>
+        </footer>
+
+    </body>
+</html>

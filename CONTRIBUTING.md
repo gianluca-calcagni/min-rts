@@ -146,7 +146,7 @@ Gianluca is the product owner: scope, priorities, and rules of the game are his 
 - `LICENSE` and `assets/fonts/OFL.txt` are legal texts: never edit them
 - `ppo_model.pt` of a module is the model of its players of type `Trained`: replace it only with a better one, together with `model.js`. `recogniser.pt` of the module `standard` has learnt from the games of its model, so train it again afterwards
 - When the rules or the rewards of a module change, increase its `version`, and say in its README what happens to its model and to its recordings
-- `unpublished/` and the recorded games are ignored by git, except for those in the folder `recordings/` of each module. Whatever is there exists on one computer only
+- Git ignores `unpublished/`, the folder `trainings/` of each module, and the games that were recorded while playing (see "The folder" in docs/MODULES.md). Whatever is there exists on one computer only
 - The pictures in `assets/` and in the modules must not contain the emoticons of Apple or Microsoft, which are protected by copyright. Use an open font, such as Noto Color Emoji
 
 ### Where each fact is
@@ -160,8 +160,10 @@ Each fact has one place, and the other documents refer to it:
 | Look, input, CSS classes | docs/DESIGN.md |
 | What a module can contain | docs/MODULES.md |
 | How to write a rule, how to read the reports, how to draw a map | docs/RULES_GUIDE.md |
-| Options, rewards, model and games of a module | README.md of the module |
+| Rules, options, rewards, model and games of a module | README.md of the module |
 | Events and their pictures | `modules/standard/events.html` |
 | Results of an experiment | README.md of the experiment, in the folder `experiments/` of its module |
 | What the experiments mean together, and how much to trust them | docs/EXPERIMENTS.md |
+| Tactics of other games, and which rules cause them | docs/TACTICS.md |
+| Other games, what they encourage, and what they teach about balance | docs/GAMES.md |
 | What is still to do | docs/ROADMAP.md |

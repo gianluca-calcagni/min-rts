@@ -130,6 +130,7 @@ What the player needs to see, in priority order:
 - **How To Play** is a separate page (`instructions.html` of the module), opened in a new tab by the button in the header.
 - **Game over** is a banner in place of the stats in the header, never a pop-up: "You won · round N" in the colour of a gain, or "You were converted · round N" in the colour of a loss. The game stops for that player, and the button "New game" is highlighted.
 - **Refreshing the page** resumes the game, as long as its server is running. The button "New game" is always in the header, and it starts a new one on the same server.
+- **What the player has in this module**, such as its energy, follows the number of its pieces. If the module limits the orders, their number for the next round is there too, in the colour of a loss when they are too many.
 - **The number of selected pieces** is not shown: it is not worth the space in the header.
 
 ---
@@ -171,7 +172,7 @@ The controls are in the same header as the game, with the same look. When there 
 - **Timeline scrubber**: a round slider (range input) for random access to any round.
 - **Playback controls**: play/pause, step forward, step back. The keys P and H work like in the game. Space and the left/right arrows do the same.
 - **Speed control**: from "Slow" to "Fastest", which shows the rounds as fast as the browser can.
-- **Units of each player**: their numbers have the colours of the factions, so they are also the legend of the board.
+- **Units of each player**: their numbers have the colours of the factions, so they are also the legend of the board. If the players have something else in this module, such as some energy, it follows the number.
 
 ### Perspective
 - **Player selector**: dropdown listing all players from the recording header.

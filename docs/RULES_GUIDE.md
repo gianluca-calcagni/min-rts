@@ -45,7 +45,7 @@ GameModule.define( "myModule", function() {
 } );
 ```
 
-It starts from the rules of the standard game, in `modules/standard/module.js`, and it can add, remove or replace any of them. Everything else that a module can have, such as its own options and new properties for the units, is in [MODULES.md](MODULES.md).
+It starts from the rules of the standard game, in `modules/standard/module.js`, and it can add, remove or replace any of them. Everything else that a module can have, such as its own options and new properties for the units and for the players, is in [MODULES.md](MODULES.md).
 
 `getRules` gets a list with one `Sight` (see "How far the units see") and some `Rule`, which are applied in that order at each round. Each rule receives the round, and it decides some of the intents that are still pending:
 
@@ -55,6 +55,7 @@ It starts from the rules of the standard game, in `modules/standard/module.js`, 
 | `round.roundNumber` | Number of the round |
 | `round.tuning` | The values of the options of the module, such as `round.tuning.majority` |
 | `unit.properties` | What the unit has in this module, if anything. A rule can use it and change it: see `modules/facing/module.js` |
+| `player.properties` | What the player has in this module, if anything. They are numbers: see `modules/energy/module.js` |
 | `intent.unit` | The unit. `unit.currentPlayer` is its owner, `unit.currentCell` is its cell **now**: earlier rules may have moved it |
 | `intent.currentCell` | The cell of the unit before the round |
 | `intent.step.nextCell` | The cell where it wants to go: its own one, if it holds |
@@ -81,12 +82,20 @@ new Sight( "Watchers", function( unit, intent ) {
 } ),
 ```
 
-Whatever the number is:
+A unit can also look in some directions only. A second function receives the unit and each of the six cells around it, and it tells if the unit looks there. In this example, which is the module [blinkers](../modules/blinkers/README.md), a unit sees only the cells where it can go at once:
+
+```js
+new Sight( "Ahead", function() { return 1; }, function( unit, cell ) { return unit.canStep( cell ); } ),
+```
+
+With two steps or more, such a view is a cone: it goes farther and farther, and it never comes back to the sides of the unit.
+
+Whatever the sight is:
 - holes block the view, but a unit always knows the holes next to it
-- a unit that has been stopped sees who did it for one round, even if it cannot see that far. This is why 0 is an interesting number: each step becomes a question, and whoever stops a unit reveals itself
+- a unit that has been stopped sees who did it for one round, even if it cannot see that far, or on that side. This is why 0 is an interesting number: each step becomes a question, and whoever stops a unit reveals itself
 - the model `Trained` cannot use more than two steps, because its input has no room for more.
 
-What some of these numbers cause is described in [experiments/5-short-sight](../modules/standard/experiments/5-short-sight/README.md), and what happens when the players learn to live with one step is in [experiments/6-one-step-sight](../modules/standard/experiments/6-one-step-sight/README.md).
+What some of these numbers cause is described in [5. Short sight](../modules/standard/experiments/5-short-sight/README.md), and what happens when the players learn to live with one step is in [6. One-step sight](../modules/standard/experiments/6-one-step-sight/README.md). What changes if the units see only ahead is in [16. Blinkers](../modules/blinkers/experiments/16-blinkers/README.md).
 
 ## Tuning without writing anything
 
@@ -186,8 +195,8 @@ They describe what happened, not what the players had in mind: in a crowded batt
 ## How to look closer
 
 - **Try one map only**: `node lab.js module=myModule map=modules/standard/maps/pin.txt games=200`
-- **Watch the games**: add `recordings=recordings/lab`, then open a file of that folder with `replay.html`
-- **List the tactics of a recording**, with the round and the cell of each one: `node lab.js replay=recordings/lab/<name of the file>`. The four games of the module `standard` are older: they do not say what the captured units wanted to do, so their pincers cannot be found.
+- **Watch the games**: add `record=true`, then open with `replay.html` a file of the folder `recordings/lab/` of your module. The games of the module that it is compared with are in the same folder of that one
+- **List the tactics of a recording**, with the round and the cell of each one: `node lab.js replay=modules/myModule/recordings/lab/<name of the file>`. The four games of the module `standard` are older: they do not say what the captured units wanted to do, so their pincers cannot be found.
 - **Read a round as text**, if you cannot look at a page: add `rounds=77-79`, and `around=6,1` to see only what is close to a cell. Do it often. A lack of cooperation, and even a mistake in the rules, were found by watching the games, not by reading the numbers.
 
 This is how the last unit of `modules/facing/recordings/hunt.jsonl` is captured. The row of the cell `6,1` is the first one, because the other rows are omitted here:
@@ -238,9 +247,9 @@ A good map answers one question, and at least two plans should end differently o
 
 ## Ideas to try
 
-More rules are in [experiments/7-ideas-for-rules](../modules/standard/experiments/7-ideas-for-rules/README.md) and in "Ideas for new rules" in [ROADMAP.md](ROADMAP.md). Nobody knows the answers to these questions yet:
+More rules are in [7. Ideas for new rules](../modules/standard/experiments/7-ideas-for-rules/README.md) and in "Ideas for new rules" in [ROADMAP.md](ROADMAP.md). If you have a tactic in mind, or a game that you like, start from [TACTICS.md](TACTICS.md) or from [GAMES.md](GAMES.md): they tell which rules cause what. Nobody knows the answers to these questions yet:
 - Which is the smallest change that makes staying together worse than spreading out?
-- The last units run away forever, even with a short sight. In the module `facing` they manage to less often. Is there a rule that stops them, also after they have learnt it?
+- The last units run away forever, even with a short sight. In the module `facing` they manage to less often. In `blinkers` they cannot, because they do not see their hunters: see [17. Learning to look](../modules/blinkers/experiments/17-learning-to-look/README.md). Is there another rule that stops them, also after they have learnt it?
 - Which sight makes it convenient to send a scout, or to wait in ambush behind a hole?
 - With which rule is it better to wait than to attack first?
 - Can a tactic pay only when at least four units cooperate?

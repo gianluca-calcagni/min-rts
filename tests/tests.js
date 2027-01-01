@@ -2231,7 +2231,7 @@ function getStepsOfWatcher( unit, intent ) { // Whoever holds sees far, whoever 
 
 T.test( "GameBatch — the observations are the same as those of a trained player", function() {
     [ "shape=Hexagon", "shape=Hexagon carvings=3", "shape=Hexagon unknownHoles=false dof=Four", "shape=Hexagon mirroredViews=true dof=Three", "shape=Rhombus mirroredViews=true dof=Five length=4", "shape=Square length=3",
-      "module=facing shape=Hexagon front=3 turn=1 mirroredViews=true", "module=facing shape=Rhombus front=1 mirroredViews=true dof=Five length=4", "module=" + tiredModule.name + " shape=Hexagon mirroredViews=true" ].forEach( function( line ) {
+      "module=facing shape=Hexagon front=3 turn=1 mirroredViews=true", "module=facing shape=Rhombus front=1 mirroredViews=true dof=Five length=4", "module=blinkers shape=Hexagon mirroredViews=true carvings=3", "module=blinkers shape=Rhombus front=3 depth=2 mirroredViews=true dof=Five length=4", "module=energy shape=Hexagon", "module=" + tiredModule.name + " shape=Hexagon mirroredViews=true" ].forEach( function( line ) {
         let playersNumber = line.includes( "Hexagon" ) ? 3 : 2;
         let settings = new GameSettings().getCopyWith( { length: "5", ...GameSettings.parse( line ), players: Array( playersNumber ).fill( "External" ).join() } );
         let observationSize = new GameBatch( settings, 1, 1, createFakeArchive() ).observationSize;
@@ -2708,7 +2708,7 @@ T.test( "Recording — states and factions of a recorded game", function() {
 
 T.test( "ReplayViewer — it shows exactly what the player could see", function() {
     let getSteps = [ null, null, null, null, function() { return 0; }, getStepsOfWatcher ];
-    [ "module=facing shape=Hexagon mirroredViews=true front=3", "shape=Hexagon dof=Four", "module=facing shape=Rhombus dof=Three front=1 turn=1", "module=" + tiredModule.name + " shape=Square dof=Five", "module=facing shape=Hexagon carvings=2 front=5", "shape=Hexagon carvings=3" ].forEach( function( line, index ) {
+    [ "module=facing shape=Hexagon mirroredViews=true front=3", "shape=Hexagon dof=Four", "module=facing shape=Rhombus dof=Three front=1 turn=1", "module=" + tiredModule.name + " shape=Square dof=Five", "module=facing shape=Hexagon carvings=2 front=5", "shape=Hexagon carvings=3", "module=blinkers shape=Hexagon mirroredViews=true carvings=3", "module=blinkers shape=Rhombus front=3 depth=2 dof=Five" ].forEach( function( line, index ) {
         // Play and record a game //
         let recorder = createFakeRecorder();
         let results = [];
@@ -2770,6 +2770,31 @@ T.test( "Sight — the rules decide how far each unit can see", function() {
     T.assertEqual( countCells(), 1, "no sight" );
     T.assertDeepEqual( Object.keys( t.gamers[ 0 ].getVisibleHolesMap() ), [ "2,0" ], "a hole next to a unit is always known" );
     T.assert( t.gamers[ 0 ].canSee( watcher.currentCell ) && !t.gamers[ 0 ].canSee( t.game.map.getCell( 0, 0 ) ), "canSee follows the sight" );
+} );
+
+T.test( "Sight — whoever looks in some directions only sees what is ahead, and never comes back to its sides", function() {
+    function getCells( steps, directions, holeIds = [] ) {
+        let { cells, holes } = lookAround( 0, 0, steps, directions, function( cellId ) { return holeIds.includes( cellId ); }, 6, MapShape.Hexagon );
+        return { cells: cells.map( String ).sort(), holes: holes.map( String ).sort() };
+    }
+    T.assertDeepEqual( getCells( 1, [ "east" ] ), { cells: [ "0,0", "1,0" ], holes: [] }, "one step" );
+    T.assertDeepEqual( getCells( 2, [ "east" ] ).cells, [ "0,0", "1,0", "1,1", "2,-1", "2,0" ], "two steps, without the cells at its sides" );
+    T.assertEqual( getCells( 3, [ "east" ] ).cells.length, 10, "a cone of 1, 1, 3 and 5 cells" );
+    T.assertDeepEqual( getCells( 2, [ "east" ], [ "1,0", "-1,0", "-2,0" ] ), { cells: [ "0,0" ], holes: [ "-1,0", "1,0" ] }, "a hole blocks the view, and those next to the unit are always known" );
+    T.assertDeepEqual( getCells( 2, [] ).cells, [ "0,0" ], "no direction at all" );
+    T.assertDeepEqual( getCells( 3, orderedDirValues ), getCells( 3, null ), "all the directions are the same as none in particular" );
+
+    // The directions follow the unit, and the player knows who has stopped it from a side //
+    let t = createTestGame( 6, null, null, 3 );
+    t.game.setModule( createTestModule( { base: "standard", getRules: function( baseRules ) {
+        return [ new Sight( "East", function() { return 2; }, function( unit, cell ) { return new Step( unit.currentCell, cell ).direction === "east"; } ), ...baseRules.filter( function( rule ) { return rule instanceof Rule; } ) ];
+    } } ) );
+    let unit = placeUnit( t.game, t.gamers[ 0 ], 0, 0 ), rival = placeUnit( t.game, t.gamers[ 1 ], -2, 0 );
+    t.game.playNextRound();
+    T.assert( !t.gamers[ 0 ].canSee( rival.currentCell ) && t.gamers[ 1 ].canSee( unit.currentCell ), "one sees the other, but not the opposite" );
+    [ unit, rival ].forEach( function( unit ) { unit.setTargetIntent( t.game.map.getCell( -1, 0 ) ); } );
+    t.game.playNextRound();
+    T.assertDeepEqual( unit.revealedCells.map( function( cell ) { return cell.id; } ).sort(), [ "-1,0", "-2,0" ], "whoever has stopped it is known" );
 } );
 
 T.test( "Sight — without any sight, a unit knows only who has stopped it", function() {

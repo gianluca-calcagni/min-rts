@@ -2,7 +2,7 @@
 
 Each unit looks in one direction. To go anywhere else it must spend a round to turn, so it can be attacked from behind. This module starts from [standard](../standard/README.md), and it adds one rule. What a module is, and how to make one, is in [MODULES.md](../../docs/MODULES.md).
 
-## The rule
+## Rules
 
 - A unit can step only into the cells **in front** of it: the one where it looks, and with some options those on its sides. After that, it looks where it wanted to go, even if it was stopped.
 - To go anywhere else, it spends the round to turn. In that round it wants no cell: it neither attacks, nor defends, nor blocks anybody.
@@ -11,7 +11,9 @@ Each unit looks in one direction. To go anywhere else it must spend a round to t
 
 It happens before all the other rules, and it depends on one unit at a time. So the order of the units does not matter, and the any-order principle still holds.
 
-## Its options
+The map for the laboratory is `flank`, next to those of `standard`.
+
+## Options
 
 | Option | Default | Description |
 |---|---|---|
@@ -20,11 +22,20 @@ It happens before all the other rules, and it depends on one unit at a time. So 
 
 The default is one cell, because it is the one that changes the game the most: with three there is always a way out, so the flank is worth little.
 
-## What is known
+## Rewards
 
-Attacking from behind emerged by itself, without any reward for it: see [experiments/11-facing](experiments/11-facing/README.md) and [experiments/12-learning-to-flank](experiments/12-learning-to-flank/README.md). `ppo_model.pt` is the model of the second one with `front=1`.
+Those of [standard](../standard/README.md). Whoever spends the round to turn does not attack, so it earns nothing for a capture.
 
-The rewards are those of [standard](../standard/README.md). Whoever spends the round to turn does not attack, so it earns nothing for a capture.
+## Experiments
+
+- **Without any training**: [11. Facing](experiments/11-facing/README.md)
+- **With two trained models**: [12. Learning to flank](experiments/12-learning-to-flank/README.md)
+
+**In short**: attacking from behind emerged by itself, without any reward for it. The last units still run away.
+
+## Trained model
+
+`ppo_model.pt` is the one of [12. Learning to flank](experiments/12-learning-to-flank/README.md) with `front=1`. The one with `front=3` is in the folder of the experiment.
 
 ## Games to watch
 

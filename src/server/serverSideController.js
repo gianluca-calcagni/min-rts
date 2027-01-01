@@ -379,8 +379,14 @@ class ServerController { // Manages one game. It does not know who is connected:
             },
             players: players,
             units: this.buildUnitRecords(),
+            ...this.buildPlayerPropertiesRecord(),
             holeCells: holeCells
         };
+    }
+
+    buildPlayerPropertiesRecord() { // Build the snapshot of what the players have in this module. In most of the modules they have nothing, so there is no field at all //
+        if ( Object.keys( this.game.module.playerProperties ).length === 0 ) return {};
+        return { playerProperties: Object.fromEntries( Object.values( this.game.players ).map( function( player ) { return [ player.id, { ...player.properties } ]; } ) ) };
     }
 
     buildUnitRecords() { // Build the snapshot of all the units, in global coords //
@@ -397,6 +403,7 @@ class ServerController { // Manages one game. It does not know who is connected:
             let properties = Object.entries( u.properties ).filter( function( [ name, value ] ) { return value !== null; } );
             if ( properties.length > 0 ) unitRecord.properties = Object.fromEntries( properties );
             if ( u.sight !== DEFAULT_SIGHT ) unitRecord.sight = u.sight;
+            if ( u.sightDirections ) unitRecord.sightDirections = u.sightDirections;
             if ( u.revealedCells.length > 0 ) unitRecord.revealedCells = u.revealedCells.map( function( cell ) { return [ cell.x, cell.y ]; } );
             units.push( unitRecord );
         }
@@ -426,6 +433,7 @@ class ServerController { // Manages one game. It does not know who is connected:
             type: "round",
             n: game.roundCounter,
             units: this.buildUnitRecords(),
+            ...this.buildPlayerPropertiesRecord(),
             intents: intents
         };
 
@@ -513,8 +521,8 @@ class ServerController { // Manages one game. It does not know who is connected:
                     }
                 }
                 let localCoords = globalToLocal( unit.currentCell.x, unit.currentCell.y, gamer, map.length, map.shape );
-                /* How far the other units can see is a secret of their players */
-                let ownSight = isFriendly ? { sight: unit.sight, revealedCells: unit.revealedCells.map( function( cell ) { return toLocalCellId( cell.id ); } ) } : {};
+                /* What the other units can see is a secret of their players */
+                let ownSight = isFriendly ? { sight: unit.sight, sightDirections: unit.sightDirections && unit.sightDirections.map( toLocalDir ), revealedCells: unit.revealedCells.map( function( cell ) { return toLocalCellId( cell.id ); } ) } : {};
                 visibleUnits.push({
                     unitId: unit.id,
                     x: localCoords[0],
@@ -553,6 +561,7 @@ class ServerController { // Manages one game. It does not know who is connected:
             }
         }
 
+        let ordersLimit = this.game.module.getOrdersLimit( gamer );
         return {
             type: "RoundResult",
             roundNumber: this.game.roundCounter,
@@ -564,7 +573,9 @@ class ServerController { // Manages one game. It does not know who is connected:
             playerStats: {
                 playerUnitCount: gamer.getTotalUnits(),
                 totalUnitCount: this.game.getTotalUnits(),
-                playerStatus: gamer.status
+                playerStatus: gamer.status,
+                ordersLimit: Number.isFinite( ordersLimit ) ? ordersLimit : null,
+                properties: { ...gamer.properties }
             }
         };
     }
@@ -671,7 +682,7 @@ class GameServer { // Hosts many games at the same time. The host decides the op
     games = {};      // map: gameId → HostedGame
     settings;        // the GameSettings of the next games
     #log;            // function that receives a short text about what has just happened
-    #archive;        // where the recordings are: an object with the methods createRecorder( gameId ), getRecordings(), and read( gameId, onRead )
+    #archive;        // where the recordings are: an object with the methods createRecorder( gameId, moduleName ), getRecordings(), and read( gameId, onRead )
 
     // STATIC PROPERTIES //
     static MAX_GAMES = 1000;     // a safety limit, since anybody can connect
@@ -769,7 +780,7 @@ class GameServer { // Hosts many games at the same time. The host decides the op
             let seat = game && game.seats.find( function( seat ) { return seat.playerId === playerId; } );
             if ( message.type === "GameInit" ) message.seatKey = seat ? seat.key : null;
             if ( seat && seat.client ) seat.client.connection.send( message );
-        }, settings.isOn( "record" ) ? this.#archive.createRecorder( gameId ) : null );
+        }, settings.isOn( "record" ) ? this.#archive.createRecorder( gameId, settings.get( "module" ) ) : null );
         controller.startGame( { ...settings.getGameConfig(), gameId: gameId } );
         game = new HostedGame( controller, isCustom );
         this.games[ gameId ] = game;

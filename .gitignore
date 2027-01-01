@@ -10,11 +10,12 @@ __pycache__/
 .pytest_cache/
 .venv/
 
-# Games recorded by server_cli.js
-/recordings/
+# Games recorded by server_cli.js and by lab.js, next to the games to watch of each module
+/modules/*/recordings/minrts-*.jsonl
+/modules/*/recordings/*/
 
-# Results of the training
-/python/recordings/
+# Results of the trainings
+/modules/*/trainings/
 
 # Material that is not published
 /unpublished/

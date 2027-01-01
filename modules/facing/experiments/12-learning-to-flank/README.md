@@ -1,6 +1,6 @@
 # 12. Learning to flank
 
-*2026-12-30. Two models trained. The options stay off by default.*
+*2026-12-30. Two models trained. The one with `front=1` is the model of the module.*
 
 ## Question
 If the units have a direction, and if the models can see it, do they learn to flank by themselves?
@@ -83,4 +83,6 @@ Both were still improving at the end: with `front=1`, from 45% to 58% against `H
 Each model was trained once, so the small differences can be due to chance.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the folder `python`, `python -m minrts.train_ppo --output recordings/facing front=1 turn=3`, and the same with `front=3`: 250 epochs, about 65 minutes each, both at the same time and at low priority. The scripts that measured the behaviours are not published yet.

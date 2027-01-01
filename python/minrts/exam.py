@@ -5,11 +5,11 @@ All the models take the same exam, next to the model of their module, so that an
 compare them. The report is a table, ready for the README of an experiment.
 
 Usage (from the folder python/):
-    python -m minrts.exam recordings/my-model/ppo_model.pt
-    python -m minrts.exam recordings/facing/ppo_model.pt module=facing front=3
+    python -m minrts.exam ../modules/standard/trainings/my-model/ppo_model.pt
+    python -m minrts.exam ../modules/facing/trainings/my-model/ppo_model.pt module=facing front=3
 
 The arguments without dashes are the options of the server (see README.md): they should be
-those of the training. With the default numbers it takes about a minute.
+those of the training. With the default numbers it takes some minutes.
 """
 
 import argparse
@@ -21,8 +21,8 @@ import time
 import numpy as np
 import torch
 
-from . import REPOSITORY
 from .game_batch import OVER, PLAYING, VICTORY, GameBatch
+from .modules import MODULES
 from .policy import ActorCritic
 
 _SEED = 80_000_000  # far from the seeds of the trainings, and from those of their evaluations
@@ -166,7 +166,7 @@ def examine(model: ActorCritic, reference: ActorCritic, options: dict, games: in
 
 def find_reference(module: str) -> str:
     """The file with the model of a module, or the one of the standard game if it has none."""
-    files = [os.path.join(REPOSITORY, "modules", name, "ppo_model.pt") for name in (module, "standard")]
+    files = [os.path.join(MODULES, name, "ppo_model.pt") for name in (module, "standard")]
     return next(filter(os.path.exists, files))
 
 

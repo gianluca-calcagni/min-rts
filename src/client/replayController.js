@@ -61,6 +61,14 @@ class Recording { // A recorded game: its start, and all its rounds. The coordin
         console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
         return ( state === 0 ) ? this.header.units : this.rounds[ state - 1 ].units;
     }
+    getPlayerProperties( state ) { // Gets what the players have in this module: map: playerId → map from title to value. It is empty if they have nothing //
+        console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
+        let records = ( state === 0 ? this.header : this.rounds[ state - 1 ] ).playerProperties || {};
+        let descriptions = this.module?.playerProperties || {};
+        return Object.fromEntries( Object.entries( records ).map( function( [ playerId, properties ] ) {
+            return [ playerId, Object.fromEntries( Object.keys( descriptions ).map( function( name ) { return [ descriptions[ name ].title, properties[ name ] ]; } ) ) ];
+        } ) );
+    }
     getEvents( state ) { // Gets the events of the round that leads to some state //
         console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
         if ( state === 0 ) return [];
@@ -227,29 +235,11 @@ class ReplayViewer { // Shows a recording on the board //
         console.assert( Number.isInteger(state), "Invalid argument found on method", this, state );
         let viewer = this;
         let sight = { cells: {}, holes: {} };
-        function look( unit ) { // Nobody can see behind a hole, but those next to a unit are always known //
-            let steps = unit.sight ?? DEFAULT_SIGHT;
-            let ownCells = { [ viewer.getCellId( unit.x, unit.y ) ]: true };
-            let lastCells = [ [ unit.x, unit.y ] ];
-            for ( let step = 1; step <= Math.max( steps, 1 ); ++step ) {
-                let nextCells = [];
-                lastCells.forEach( function( lastCoords ) {
-                    orderedDirections.forEach( function( direction ) {
-                        let increment = directionIncrements[ direction ];
-                        let coords = getCanonicalCoords( lastCoords[0] + increment[0], lastCoords[1] + increment[1], viewer.recording.config.length, viewer.recording.config.shape );
-                        let cellId = coords.toString();
-                        if ( viewer.holeCells[ cellId ] ) {
-                            sight.holes[ cellId ] = true;
-                        } else if ( step <= steps && !ownCells[ cellId ] ) {
-                            ownCells[ cellId ] = true;
-                            nextCells.push( coords );
-                        }
-                    } );
-                } );
-                lastCells = nextCells;
-            }
-            ( unit.revealedCells || [] ).forEach( function( coords ) { ownCells[ coords.toString() ] = true; } );
-            Object.assign( sight.cells, ownCells );
+        function look( unit ) { // Adds what a unit can see //
+            let { length, shape } = viewer.recording.config;
+            let { cells, holes } = lookAround( unit.x, unit.y, unit.sight ?? DEFAULT_SIGHT, unit.sightDirections, function( cellId ) { return viewer.holeCells[ cellId ]; }, length, shape );
+            cells.concat( unit.revealedCells || [] ).forEach( function( coords ) { sight.cells[ coords.toString() ] = true; } );
+            holes.forEach( function( coords ) { sight.holes[ coords.toString() ] = true; } );
         }
         this.recording.getUnits( state ).forEach( function( unit ) {
             if ( unit.playerId === viewer.player.id ) look( unit );
@@ -423,11 +413,15 @@ class ReplayViewer { // Shows a recording on the board //
             if ( GameEvent.isDenied( event.eventType ) && !view.piecesByCell[ cellId ] ) playContestedAnimation( cellId );
         }, this );
     }
-    renderHeader() { // Shows the number of the round, and how many units each player has //
+    renderHeader() { // Shows the number of the round, how many units each player has, and what else it has in this module //
         let units = this.recording.getUnits( this.state );
+        let playerProperties = this.recording.getPlayerProperties( this.state );
         this.statsElement.replaceChildren( ...this.recording.players.map( function( player ) {
             let playerElement = document.createElement( "span" );
             playerElement.textContent = player.name + " " + units.filter( function( unit ) { return unit.playerId === player.id; } ).length;
+            let isKnown = !this.player || player.id === this.player.id; // a player does not know what the others have //
+            let texts = Object.entries( isKnown && playerProperties[ player.id ] || {} ).map( function( [ title, value ] ) { return title + " " + value; } );
+            if ( texts.length > 0 ) playerElement.textContent += " (" + texts.join( ", " ) + ")";
             setFactionClass( playerElement, this.recording.getFaction( player.id, this.player ) );
             return playerElement;
         }, this ) );

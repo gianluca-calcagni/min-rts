@@ -20,7 +20,9 @@ class Observer:
         """Start from the first message of the server."""
         config = game_init["mapConfig"]
         self._unit_properties = game_init["module"]["unitProperties"]
-        self._get_cell = HexMap(config["length"], config["shape"]).get_cell
+        self._player_properties = game_init["module"]["playerProperties"]
+        self._map = HexMap(config["length"], config["shape"])
+        self._get_cell = self._map.get_cell
         self._holes = set()
         self._add_holes(game_init["holeCells"])
         self.update(game_init["initialState"])
@@ -32,23 +34,29 @@ class Observer:
         """Take note of the result of a round."""
         self._add_holes(state["visibleHoles"])
         self._units = {(unit["x"], unit["y"]): unit for unit in state["visibleUnits"]}
+        self._stats = state["playerStats"]
         self._events = {event["unitId"]: event for event in state["events"]}
         self._friendly_targets = {(event["toX"], event["toY"]) for unit in self._units.values()
                                   if unit["isFriendly"] and (event := self._events.get(unit["unitId"]))}
 
     def observe(self, unit: dict) -> list:
         """What one of the friendly units knows: 140 numbers, either 0 or 1, followed by those
-        about the properties that the units have in this module."""
+        about the properties that the units and the players have in this module."""
         x, y = unit["x"], unit["y"]
         near = [self._get_cell(x + dx, y + dy) for dx, dy in STEPS]
         far = [self._get_cell(x + dx, y + dy) for dx, dy in _FAR]
 
-        # The rules decide how many steps a unit sees, but never through the holes
+        # The rules decide how many steps a unit sees, and in which directions, but never through the
+        # holes. Whoever does not look all around sees only what is farther and farther ahead
+        directions = unit["sightDirections"]
         visible = {(x, y)}
         last_cells = visible
-        for _ in range(unit["sight"]):
+        for step in range(1, unit["sight"] + 1):
             last_cells = {self._get_cell(cell[0] + dx, cell[1] + dy)
-                          for cell in last_cells for dx, dy in STEPS} - self._holes - visible
+                          for cell in last_cells for direction, (dx, dy) in zip(DIRECTIONS, STEPS)
+                          if step > 1 or directions is None or direction in directions} - self._holes - visible
+            if directions is not None:
+                last_cells = {cell for cell in last_cells if self._map.get_distance((x, y), cell) == step}
             visible = visible | last_cells
         visible |= {tuple(map(int, cell_id.split(","))) for cell_id in unit["revealedCells"]}
 
@@ -86,6 +94,11 @@ class Observer:
             for cell in [(x, y)] + near + far:
                 other = self._units.get(cell) if cell in visible else None
                 numbers += [bool(other) and value == other["properties"].get(name) for value in unit_property["values"]]
+
+        # One more number for each level of each property of the player
+        for name, player_property in self._player_properties.items():
+            numbers += [self._stats["properties"][name] >= level * self._stats["playerUnitCount"]
+                        for level in player_property["levels"]]
         return [int(number) for number in numbers]
 
     def get_command(self, unit: dict, action: int) -> dict:

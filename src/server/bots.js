@@ -16,6 +16,8 @@ class Bot { // A computer player. It decides the next step of its units accordin
     events;        // list of the events of the last round
     headings = {}; // map: unitId → heading of its last step, for the units that keep marching. A heading is a number of sextants (0–5) in clockwise order
     unitProperties; // what the units have in this module: map: name → { values, isDirection }
+    playerProperties; // what the players have in this module: map: name → { title, initial, levels }
+    playerStats;   // what this bot knows about itself, according to the last round: see RoundResult
     network;       // neural network that decides the steps of the units, for the trained players only
 
     // STATIC PROPERTIES //
@@ -42,6 +44,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
         this.rng = new SeededRandom( seed );
         this.mapConfig = gameInit.mapConfig;
         this.unitProperties = gameInit.module.unitProperties;
+        this.playerProperties = gameInit.module.playerProperties;
         this.rememberHoles( gameInit.holeCells );
         if ( type === Bot.Type.Trained ) this.network = new NeuralNetwork( getLayersOfModel() );
     }
@@ -58,6 +61,7 @@ class Bot { // A computer player. It decides the next step of its units accordin
         console.assert( roundResult, "Null argument found on method", this, roundResult );
         this.rememberHoles( roundResult.visibleHoles );
         this.events = roundResult.events;
+        this.playerStats = roundResult.playerStats;
         this.unitsByCell = {};
         for ( let i = 0; i < roundResult.visibleUnits.length; ++i ) {
             let unit = roundResult.visibleUnits[ i ];
@@ -73,15 +77,20 @@ class Bot { // A computer player. It decides the next step of its units accordin
         }
 
         // Decide what to do with each unit //
-        let commands = [];
+        let commands = [], urgentCommands = [];
         for ( let i = 0; i < roundResult.visibleUnits.length; ++i ) {
             let unit = roundResult.visibleUnits[ i ];
             let targetCell = unit.isFriendly ? this.chooseTargetCell( unit ) : null;
             if ( targetCell ) {
-                commands.push( { unitId: unit.unitId, commandType: "Move", targetX: targetCell.x, targetY: targetCell.y } );
+                let isUrgent = this.getEnemies( this.getVisibleCells( unit ) ).length > 0;
+                ( isUrgent ? urgentCommands : commands ).push( { unitId: unit.unitId, commandType: "Move", targetX: targetCell.x, targetY: targetCell.y } );
             }
         }
-        return commands;
+        commands.unshift( ...urgentCommands );
+
+        // The module may limit how many units can go. Whoever does not see any enemy stays, but the trained players must have learnt it by themselves //
+        let ordersLimit = this.type === Bot.Type.Trained ? null : this.playerStats?.ordersLimit;
+        return commands.slice( 0, ordersLimit ?? commands.length );
     }
     rememberHoles( cellIds ) { // Adds some holes to those known already //
         console.assert( cellIds, "Null argument found on method", this, cellIds );
@@ -220,6 +229,9 @@ class Bot { // A computer player. It decides the next step of its units accordin
                 bot.unitProperties[ name ].values.forEach( function( value ) { observation.push( cellUnit && cellUnit.properties[ name ] === value ); } );
             } );
         }
+
+        // Describe the properties of this player, if the module has any //
+        if ( Object.keys( this.playerProperties ).length > 0 ) observation.push( ...getLevelsOfProperties( this.playerStats.properties, this.playerProperties, this.playerStats.playerUnitCount ) );
         return observation.map( function( isTrue ) { return isTrue ? 1 : 0; } );
     }
     getObservedCellIds( position ) { // Gets the IDs of the cells up to two steps away: first the given one, then each ring in clockwise order //
@@ -259,21 +271,10 @@ class Bot { // A computer player. It decides the next step of its units accordin
     getVisibleCells( unit ) { // Gets the cells that a unit can see, without itself. The closest ones come first //
         console.assert( unit, "Null argument found on method", this, unit );
         /* REMARK: a bot knows what all its units see, but each unit reacts to what it sees by itself */
+        let bot = this;
         let visibleCells = {};
-        let ownCellId = [unit.x,unit.y].toString();
-        let lastCells = [ unit ];
-        for ( let step = 1; step <= unit.sight; ++step ) {
-            let nextCells = [];
-            for ( let lastCell of lastCells ) {
-                this.getAdjacentCells( lastCell ).forEach( function( cell ) {
-                    let cellId = [cell.x,cell.y].toString();
-                    if ( visibleCells[ cellId ] || cellId === ownCellId ) return;
-                    visibleCells[ cellId ] = cell;
-                    nextCells.push( cell );
-                } );
-            }
-            lastCells = nextCells;
-        }
+        let { cells } = lookAround( unit.x, unit.y, unit.sight, unit.sightDirections, function( cellId ) { return bot.holeCells[ cellId ]; }, this.mapConfig.length, this.mapConfig.shape );
+        cells.slice( 1 ).forEach( function( coords ) { visibleCells[ coords.toString() ] = { x: coords[ 0 ], y: coords[ 1 ] }; } );
         unit.revealedCells.forEach( function( cellId ) {
             let coords = cellId.split( "," ).map( Number );
             visibleCells[ cellId ] = { x: coords[ 0 ], y: coords[ 1 ] };

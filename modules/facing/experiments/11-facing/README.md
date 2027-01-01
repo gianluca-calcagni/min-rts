@@ -59,4 +59,6 @@ The same, if the prey is a `Hunter`, which attacks back:
 - **What happens when the models learn it** is in [12. Learning to flank](../12-learning-to-flank/README.md).
 
 ## How to repeat it
-`node lab.js front=3`, or any other value, compares it with the standard rules. The map `flank` has two hunters and a lone unit. The scripts of the two tables above are not published yet.
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
+`node lab.js front=3`, or any other value, compares it with the standard rules. In the project of today it is `node lab.js module=facing front=3`. The map `flank` has two hunters and a lone unit. The scripts of the two tables above are not published yet.

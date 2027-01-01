@@ -53,7 +53,7 @@ class TextReplay { // Describes the rounds of a recording: a drawing in the same
         let map = this.#map;
         function isClose( unit ) { return map.getCell( unit.x, unit.y ).distanceFrom( centerCell ) <= radius; }
         return [
-            "ROUND " + roundNumber + ". Units before it: " + this.#countUnits( units ),
+            "ROUND " + roundNumber + ". Units before it: " + this.#countUnits( units, index === 0 ? this.#header : this.rounds[ index - 1 ] ),
             ...this.#draw( units, centerCell, radius ),
             ...this.#describeOrders( units, this.rounds[ index ], isClose, !!center ),
             ...tactics.filter( isClose ).map( function( tactic ) { return "  " + tactic.tactic.toUpperCase() + " by " + this.#symbols[ tactic.playerId ] + ", about the unit in " + tactic.x + "," + tactic.y; }, this )
@@ -62,9 +62,9 @@ class TextReplay { // Describes the rounds of a recording: a drawing in the same
     #getUnitsBefore( index ) { // Gets the units before a round, given its index in the list //
         return index === 0 ? this.#header.units : this.rounds[ index - 1 ].units;
     }
-    #countUnits( units ) { // Gets how many units each player has //
+    #countUnits( units, record ) { // Gets how many units each player has, and what else it has in this module, from the record that contains them //
         return Object.keys( this.#symbols ).map( function( playerId ) {
-            return this.#symbols[ playerId ] + " " + units.filter( function( unit ) { return unit.playerId === playerId; } ).length;
+            return this.#symbols[ playerId ] + " " + units.filter( function( unit ) { return unit.playerId === playerId; } ).length + this.#describeProperties( { properties: record.playerProperties?.[ playerId ] } );
         }, this ).join( ", " );
     }
     #draw( units, centerCell, radius ) { // Gets the lines of the drawing. Before each row there are the coordinates of its first cell //
@@ -118,7 +118,7 @@ class TextReplay { // Describes the rounds of a recording: a drawing in the same
         let others = [ movesNumber > 0 ? movesNumber + " move freely" : "", holdsNumber > 0 ? holdsNumber + " hold" : "" ].filter( Boolean ).join( ", " );
         return [ ...lines, ...( others ? [ "  The others: " + others ] : [] ) ];
     }
-    #describeProperties( unit ) { // Gets what a unit has in this module, if anything //
+    #describeProperties( unit ) { // Gets what a unit, or a player, has in this module, if anything //
         let properties = Object.entries( unit.properties || {} ).map( function( [ name, value ] ) { return name + " " + value; } ).join( ", " );
         return properties ? " (" + properties + ")" : "";
     }

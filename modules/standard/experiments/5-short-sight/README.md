@@ -1,6 +1,6 @@
 # 5. Short sight
 
-*2026-12-29. A test, without any training.*
+*2026-12-29. Tests without any training.*
 
 ## Question
 How far a unit sees is a rule like the others. What changes if it is not two steps?
@@ -39,4 +39,6 @@ With two steps the games do not end because of the last units: in 15 more games,
 **After the training** the games did not end any more: see [6. One-step sight](../6-one-step-sight/README.md).
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`, and they need the option `majority=false`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 Copy `src/server/rules.js`, change the number of steps in `new Sight( … )`, and run `node lab.js rules=<your copy> games=60`. The last sight of the table is the example in "How far the units see" in [RULES_GUIDE.md](../../../../docs/RULES_GUIDE.md). The laboratory plays only 10 whole games of type `Trained`: the 60 games come from its method `Laboratory.tryWholeGames`.

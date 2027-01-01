@@ -1,6 +1,6 @@
 # 9. Necessary friends
 
-*2026-12-30. The cooperation emerged, but the model was not adopted.*
+*2026-12-30. One model trained, not adopted, although the cooperation emerged.*
 
 ## Question
 The [shared reward](../4-shared-reward/README.md) paid everybody near a capture, freeloaders included. What if it pays only those without whom the capture would have failed?
@@ -56,4 +56,6 @@ In 24 games against two models of experiment 8, it was leading at the end of 5, 
 The model was trained once.
 
 ## How to repeat it
+These instructions belong to the commit `5d46e1b`: see "Which code they followed" in [EXPERIMENTS.md](../../../../docs/EXPERIMENTS.md).
+
 From the root of the project, `git apply experiments/9-necessary-friends/changes.patch`, then from the folder `python`, `python -m minrts.train_ppo --output recordings/necessary-friends rules=../experiments/7-ideas-for-rules/majority.js`: 250 epochs, 52 minutes at low priority on a busy computer. The scripts that measured the behaviours are not published yet.
